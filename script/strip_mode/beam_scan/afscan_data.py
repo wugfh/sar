@@ -20,7 +20,7 @@ import gc
 from inverse_conv import recover_dft_phase_batch
 import tqdm
 from multiprocessing import Process
-from spectrum_recovery import build_annihilating_filter_fast, solve_c_based_cg_batch
+from spectrum_recovery import build_annihilating_filter, solve_c_based_cg_batch
 
 class AFScanData(FScanAzimuth):
     def __init__(self, param_path, data_path):
@@ -445,7 +445,7 @@ def process(prefix, example_tag):
 
     focus_all = []
     for i in range(int(cnt)):
-        image_start = int(10000)
+        image_start = int(11000-800)
         print("processing image part: {}-{}".format(image_start, image_start+process_len))
 
         image_end = np.minimum(image_start + process_len, afscan.sig_all.shape[1])
@@ -498,10 +498,10 @@ def process(prefix, example_tag):
 
 
 
-        afscan.Kfscan = afscan.estimate_kfscan(cp.array(afscan.sig))
-        afscan.sig = afscan.fscan_dramp(cp.array(afscan.sig))
-        fc = afscan.estimate_fscan_center(cp.array(afscan.sig))
-        afscan.sig = afscan.fscan_shift(cp.array(afscan.sig), fc)
+        # afscan.Kfscan = afscan.estimate_kfscan(cp.array(afscan.sig))
+        # afscan.sig = afscan.fscan_dramp(cp.array(afscan.sig))
+        # fc = afscan.estimate_fscan_center(cp.array(afscan.sig))
+        # afscan.sig = afscan.fscan_shift(cp.array(afscan.sig), fc)
         # plot_raw_sig(afscan.sig)
 
         # afscan.sig = afscan.fscan_super_resolution_filter(cp.array(afscan.sig))
@@ -509,7 +509,7 @@ def process(prefix, example_tag):
         
         # afscan.sig = afscan.fscan_shift(cp.array(afscan.sig), -fc)
         # afscan.sig = afscan.fscan_reramp(cp.array(afscan.sig))
-        afscan.sig = afscan.sig.get()
+        afscan.sig = afscan.sig
 
         plt.figure()
         plt.imshow(np.abs(np.fft.fftshift(np.fft.fft2(np.fft.fftshift(afscan.sig)))), aspect='auto')
@@ -529,9 +529,9 @@ def process(prefix, example_tag):
     # gc.collect()
     focus_all = np.concatenate(focus_all, axis=1)
 
-    sio.savemat("../../../fig/afscan/focus_all_100.mat", {"focus_all": focus_all})
+    sio.savemat("../../../fig/afscan/focus_all_100_single.mat", {"focus_all": focus_all})
 
-    tif_path = f"../../../fig/afscan/part_focus_super_100_one.tif"
+    tif_path = f"../../../fig/afscan/part_focus_super_100_single.tif"
     image_abs = np.abs(focus_all)
     image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
     iio.imwrite(tif_path, image_norm)
@@ -550,14 +550,14 @@ def process(prefix, example_tag):
     plt.imshow(image_abs, cmap="gray")
     plt.savefig("../../../fig/afscan/par_focus_super.png", dpi=300)
 
-    dot_estimate = DotEstimator(10, afscan.c, afscan.Vr, afscan.PRF, afscan.Fr, "../../../fig/afscan/")
-    dot_estimate.dot_estimate((focus_all), (int(1/(afscan.Vr/afscan.PRF)), int(1/(afscan.c/(2*afscan.Fr)))), 16)
+    # dot_estimate = DotEstimator(10, afscan.c, afscan.Vr, afscan.PRF, afscan.Fr, "../../../fig/afscan/")
+    # dot_estimate.dot_estimate((focus_all), (int(1/(afscan.Vr/afscan.PRF)), int(1/(afscan.c/(2*afscan.Fr)))), 16)
 
 if __name__ == "__main__":
     cp.cuda.Device(0).use()
     prefix = "F:/sar/data/2024_4_fs_data/"
-    for i in range(6,7):
-        example_tag = f'example_10_part{i}'
+    for i in range(5,6):
+        example_tag = f'example_19_part{i}'
         p = Process(target=process, args=(prefix, example_tag))
         p.start()
         p.join()

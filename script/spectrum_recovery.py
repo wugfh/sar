@@ -156,7 +156,7 @@ def solve_c_based_cg_batch(Y, P, h, lam, eps=1e-8,
         rz_old = rz_new
     return X
 
-def build_annihilating_filter_batch(signals, M, filter_order):
+def build_annihilating_filter_batch(signals, M, thresh, filter_cnt = None):
 
     B, N = signals.shape
     H_rows = N - M
@@ -165,20 +165,23 @@ def build_annihilating_filter_batch(signals, M, filter_order):
     H_mat = signals[:, idx]
 
     _, S, Vh = cp.linalg.svd(H_mat, full_matrices=False)
-    K = Vh.shape[1]
-    Smax = cp.abs(S).max(axis=-1, keepdims=True) 
-    S_db = 20 * cp.log10(cp.abs(S) / Smax)
-    keep = S_db < thresh
-    k = keep.sum(axis=-1).astype(cp.int32)                 # (B,)
-    Kmax = int(k.max()) if B > 0 else 0
-    Kmax = max(Kmax, 1)
-    src   = Vh[:, K - Kmax:, :] if Kmax <= K else Vh       # (B, Kmax, M+1)
-    valid = cp.arange(Kmax)[None, :] >= (Kmax - k[:, None])  # (B, Kmax) 尾部对齐
-    filters = cp.where(valid[..., None], src, 0)
-    return filters, S_db
+    if filter_cnt == None:
+        K = Vh.shape[1]
+        Smax = cp.abs(S).max(axis=-1, keepdims=True) 
+        S_db = 20 * cp.log10(cp.abs(S) / Smax)
+        keep = S_db < thresh
+        k = keep.sum(axis=-1).astype(cp.int32)                 # (B,)
+        Kmax = int(k.max()) if B > 0 else 0
+        Kmax = max(Kmax, 1)
+        src   = Vh[:, K - Kmax:, :] if Kmax <= K else Vh       # (B, Kmax, M+1)
+        valid = cp.arange(Kmax)[None, :] >= (Kmax - k[:, None])  # (B, Kmax) 尾部对齐
+        filters = cp.where(valid[..., None], src, 0)
+        return filters, S_db, k
+    else:
+        return Vh[:, -filter_cnt:, :], S, filter_cnt
 
 
-def build_annihilating_filter(signal, M, thresh):
+def build_annihilating_filter(signal, M, thresh, filter_cnt = None):
     N = len(signal)
     signal_pad = signal
     # signal_pad = cp.zeros(N+M, dtype=complex)
@@ -197,7 +200,10 @@ def build_annihilating_filter(signal, M, thresh):
     h1 = Vh[-1, :]
     h2 = Vh[-2, :]
 
-    return Vh[S < thresh, :], S
+    if filter_cnt is None:
+        return Vh[S < thresh, :], S
+    else:
+        return Vh[-filter_cnt:, :], S
 
 
 def filter_enegy(signal, filter):
@@ -301,7 +307,12 @@ if __name__ == "__main__":
     plt.grid(alpha=0.3)
     plt.savefig("../fig/spectrum_recovery/window.png", dpi=300)      
     
-
+    # win_len = 320/3000*Nr
+    # ax = cp.arange(-Nr/2, Nr/2, 1)
+    # # shift = Nr//4
+    # shift = 0
+    # P2 =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
+    # P2 = P2 / cp.sqrt(cp.sum(P2**2)) 
 
     a = 0.004871409163516
     lambda_ = c0/f0
@@ -367,7 +378,6 @@ if __name__ == "__main__":
         x_true = x_true * Hm
         y_clean = y_clean * Hm
 
-
     order = Nr//2-1
     filter_order = order
 
@@ -375,15 +385,20 @@ if __name__ == "__main__":
     S_xt = S_xt/cp.max(S_xt)
 
 
-    # y = sio.loadmat("../fig/spectrum_recovery/test.mat")["test"]
+
+    # path = "F:\\sar\\fig\\afscan\\focus_all_100.mat"
+
+    # focus = sio.loadmat(path)['focus_all']
+
+    # print(focus.shape)
+    # if focus.shape[0] < focus.shape[1]:
+    #     focus = focus.T
+    # y = focus[9701, :]
     # y = np.squeeze(y)
     # y = cp.array(y)
 
-    original_len = y.shape[0]
+    original_len = Nr
 
-    # pad_y = cp.zeros(Nr, dtype=complex)
-    # pad_y[Nr//2-original_len//2:Nr//2+original_len//2] = y
-    # y = pad_y
     # y = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(y)))
     # x_true = y
 
@@ -398,46 +413,60 @@ if __name__ == "__main__":
 
     print("y shape:", y.shape)
 
-    # filter_cnt = 500
-    thresh = -40
+    noise_win = (cp.abs(freq-f0) >  B/2)
+    noise_floor = cp.mean(cp.abs(y[noise_win])**2)
+    snr = 10 * cp.log10((cp.mean(cp.abs(y)**2)) / noise_floor)
+    snr_real = 10 * cp.log10((cp.mean(cp.abs(y_clean)**2)) / cp.mean(cp.abs(noise)**2))
+    P_enegy = 1/cp.mean(cp.abs(P2))
+    P_enegy = 10 * cp.log10(P_enegy)
+    thresh1 = -20.08
+    thresh2 = -32.7
+    thresh = np.maximum(thresh2, -snr)
+    print("estimated SNR of y: {:.2f} dB".format(snr))
+    print("real SNR of y: {:.2f} dB".format(snr_real))
+    print("thresh1: {:.2f} dB".format(thresh1))
+    print("thresh2: {:.2f} dB".format(thresh2))
 
-    # win_len = 100/3000*Nr
-    # ax = cp.arange(-Nr/2, Nr/2, 1)
-    # # shift = Nr//4
-    # shift = 0
-    # window =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
-    # Puse = window
-    # Puse = Puse/cp.sqrt(cp.sum(Puse**2)) 
+    filter_cnt = Nr//5
+
+    win_len = 320/3000*Nr
+    ax = cp.arange(-Nr/2, Nr/2, 1)
+    # shift = Nr//4
+    shift = 0
+    window =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
+    Puse = window
+    Puse = Puse/cp.sqrt(cp.sum(Puse**2)) 
 
     Puse = P2
     Puse = Puse/cp.sqrt(cp.sum(Puse**2))
-    print("pre SNR:", 20*cp.log10(cp.max(cp.abs(y_clean)**2)/cp.max(cp.abs(noise)**2)))
-
     start_af = time.time()
-    hy, S = build_annihilating_filter(y, order, thresh)
-    print("hy shape:", hy.shape)
-    lam = cp.ones(hy.shape[0]) /(Nr*hy.shape[0])
-    x1 = solve_c_based_cg(y, Puse, hy, lam=lam, eps=0, tol=1e-8)
-    hy, S = build_annihilating_filter(x1, order, thresh)
-    print("hy shape:", hy.shape)
-    lam = cp.ones(hy.shape[0]) /(Nr*hy.shape[0])
-    x_af = solve_c_based_cg(x1*Puse, Puse, hy, lam=lam, eps=0, tol=1e-8)
+    hy1 = cp.zeros((filter_cnt, order))
+    lam = cp.zeros(hy1.shape[0]) /(Nr*hy1.shape[0])
+    x1 = solve_c_based_cg(y, Puse, hy1, lam=lam, eps=1e-5, tol=1e-8)
+  
+    hy, S = build_annihilating_filter(x1, order, thresh2, filter_cnt=filter_cnt)
+    lam = cp.ones((hy.shape[0])) /(Nr*hy.shape[0])
+    x_af = solve_c_based_cg(x1, Puse, hy, lam=lam, eps=0, tol=1e-8)
+    hy, S = build_annihilating_filter(y, order, thresh2, filter_cnt=filter_cnt)
+    x1 = solve_c_based_cg(x1, Puse, hy, lam=lam, eps=0, tol=1e-8)
     end_af = time.time()
+    print("hy shape:", hy.shape)
+
+
 
     print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
-
     start_lasso = time.time()
     lam = 1e2
     y_ifft = cp.fft.ifft(y)
     p = cp.fft.ifft(Puse)
-    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4)
+    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
     x = cp.fft.fft(x)
     x_lasso = x
     end_lasso = time.time()
     print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
 
-    x_af = x_af * W
-    x_lasso = x_lasso * W
+    x_af = x_af*W
+    x_lasso = x_lasso*W
 
     xaf_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af)))
     x_true_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_true)))
@@ -500,6 +529,7 @@ if __name__ == "__main__":
     plt.savefig("../fig/spectrum_recovery/filter_enegy.png", dpi=300)
 
     _, Sy = build_annihilating_filter(y, order, 0)
+    # print("Sy:", Sy[:50])
     _, Sx1 = build_annihilating_filter(x1, order, 0)
     _, Saf = build_annihilating_filter(x_af, order, 0)
     _, S_lasso = build_annihilating_filter(x_lasso, order, 0)

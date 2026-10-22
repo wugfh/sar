@@ -247,3 +247,4 @@ def solve_ew_l1_regularized(h, p, y, lam, rho=1.0, max_iter=60000, tol=1e-6,
                            + 0.5 * lam * cp.linalg.norm(Px - y) ** 2),
     }
     return x, info
+

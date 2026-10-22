@@ -5,6 +5,7 @@ import scipy.signal as signal
 import matplotlib.pyplot as plt
 import cv2
 import h5py
+from skimage.metrics import structural_similarity as ssim
 plt.rc("font", family="Times New Roman")
 plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 14
@@ -347,7 +348,7 @@ if __name__ == "__main__":
     
 
     fscan_path = "../fig/afscan/par_focus_super_100_0.mat"
-    recovery_path = "../fig/afscan/par_focus_super_100_200.mat"
+    recovery_path = "../fig/afscan/par_focus_super_100_600.mat"
     import scipy.io as sio
     fscan = sio.loadmat(fscan_path)['focus']
     recovery = sio.loadmat(recovery_path)['focus']
@@ -361,6 +362,29 @@ if __name__ == "__main__":
 
     # fscan_estimator.time_frequency_estimate(fscan[12500, :])
     # single_estimator.time_frequency_estimate(single[13000, :])
+    spectrum = np.fft.fftshift(np.fft.fft2(np.fft.fftshift(recovery)))
+    inter = spectrum.shape[1]
+    win_len = 320/3000*inter
+    ax = np.arange(-inter/2, inter/2, 1)
+    # shift = Nr//4
+    shift = 0
+    window =  np.exp(-0.5 * ((ax+shift) / win_len) ** 2)
+    window = window / np.sqrt(np.sum(window**2)) 
+    spectrum = spectrum*window
+    recovery_compare = np.fft.ifftshift(np.fft.ifft2(np.fft.ifftshift(spectrum)))
+    max_fscan = np.abs(fscan).max()
+    max_recovery = np.abs(recovery_compare).max()
+    fscan_compare = fscan/np.abs(fscan).max()
+    recovery_compare = recovery_compare/np.abs(recovery_compare).max()
+    mse = (np.abs(fscan_compare-recovery_compare)**2).mean()
+    psnr = 10*np.log10(1/mse)
+    ss = score = ssim(np.abs(fscan_compare), np.abs(recovery_compare), data_range=1.0)
+    print("mse: ", mse)
+    print("psnr: ", psnr)
+    print("ssim: ", ss)
+    # plt.figure()
+    # plt.imshow(20*np.log10(np.abs(spectrum)))
+    # plt.show()
 
  
 
@@ -370,7 +394,9 @@ if __name__ == "__main__":
     res = np.array([])
     look_angle = np.array([])
     Nr = fscan.shape[1]
-    fig, ax = plt.subplots()
+    fig = plt.figure()
+    ax1 = plt.subplot(2,1,1)
+    ax2 = plt.subplot(2,1,2)
     block_array = np.array([0, 1])
     for i in range(block_array.shape[0]-1):
         start = int(block_array[i]*fscan.shape[1])
@@ -385,7 +411,9 @@ if __name__ == "__main__":
 
         print("point cnt", len(pos))
         image = fscan[:, start:end]
-        select_pos = pos[1]
+        # select_pos = (622, 2039)
+        select_pos = (682, 2049)
+        # select_pos = pos[5]
         target = image[select_pos[0]-area[0]//2:select_pos[0]+area[0]//2, select_pos[1]-area[1]//2:select_pos[1]+area[1]//2]
         target_up = fscan_estimator.upsample(np.array(target), (16, 16))
 
@@ -401,8 +429,12 @@ if __name__ == "__main__":
 
         fscan_rtarget = np.max(np.abs(target), axis=0)
         fscan_rtarget = fscan_rtarget/np.max(fscan_rtarget)
+        max_pos = np.unravel_index(np.argmax(np.abs(target)), target.shape)
+        phase = np.angle(np.squeeze(target[max_pos[0], :]))
+        phase = np.unwrap(phase)
         x_dr = np.linspace(dr[0], dr[1], len(fscan_rtarget))
-        ax.plot(x_dr, 20*np.log10(fscan_rtarget), label=label_text, linewidth=2, color=color, linestyle=style)
+        ax1.plot(x_dr, 20*np.log10(fscan_rtarget), label=label_text, linewidth=2, color=color, linestyle=style)
+        ax2.plot(x_dr, phase, label=label_text, linewidth=2, color=color, linestyle=style)
 
         
         label_text = "recovery"
@@ -413,7 +445,7 @@ if __name__ == "__main__":
         end = int(block_array[i+1]*recovery.shape[1])
         recovery_estimator.Rc = Rc - Nr/2*c/(2*fs) + (start+end)/2*c/(2*fs)
         print("Rc: ", recovery_estimator.Rc)
-        r, angle, pos = recovery_estimator.dot_estimate(recovery[:, start:end], area, 16)
+        r, angle, pos_r = recovery_estimator.dot_estimate(recovery[:, start:end], area, 16)
         res = np.concatenate((res, r))
         look_angle = np.concatenate((look_angle, angle))
         print("\r\n")
@@ -421,7 +453,11 @@ if __name__ == "__main__":
 
         print("point cnt", len(pos))
         image = recovery[:, start:end]
-        select_pos = pos[1]
+        # select_pos = pos[0]
+        # select_pos = np.array(select_pos)
+        # select_pos[1] = select_pos[1]+10
+        # select_pos[0] = select_pos[0]+60
+        print("select pos: ", select_pos)
         target = image[select_pos[0]-area[0]//2:select_pos[0]+area[0]//2, select_pos[1]-area[1]//2:select_pos[1]+area[1]//2]
         target_up = recovery_estimator.upsample(np.array(target), (16, 16))
 
@@ -432,21 +468,37 @@ if __name__ == "__main__":
         da = y*recovery_estimator.Vr/(recovery_estimator.PRF)
 
         fscan_rtarget = np.max(np.abs(target), axis=0)
+
+        max_pos = np.unravel_index(np.argmax(np.abs(target)), target.shape)
+        phase = np.angle(np.squeeze(target[max_pos[0], :]))
+        phase = np.unwrap(phase)
         fscan_rtarget = fscan_rtarget/np.max(fscan_rtarget)
         x_dr = np.linspace(dr[0], dr[1], len(fscan_rtarget))
-        ax.plot(x_dr, 20*np.log10(fscan_rtarget), label=label_text, linewidth=2, color=color, linestyle=style)
+        plt.subplot(2,1,1)
+        ax1.plot(x_dr, 20*np.log10(fscan_rtarget), label=label_text, linewidth=2, color=color, linestyle=style)
+        ax2.plot(x_dr, phase, label=label_text, linewidth=2, color=color, linestyle=style)
 
-    ax.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
-    ax.set_axisbelow(True)
-    ax.minorticks_on()
-    ax.tick_params(which='major', length=3.5, width=0.8)
-    ax.tick_params(which='minor', length=2.0, width=0.6)
-    ax.margins(x=0.01, y=0.05)
-    ax.set_xlabel("range (m)", fontsize=18, fontweight='bold')
-    ax.set_ylabel("amplitude (dB)", fontsize=18, fontweight='bold')
-    ax.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
+    ax1.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
+    ax2.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
+    ax1.set_axisbelow(True)
+    ax2.set_axisbelow(True)
+    ax1.minorticks_on()
+    ax2.minorticks_on()
+    ax1.tick_params(which='major', length=3.5, width=0.8)
+    ax2.tick_params(which='major', length=3.5, width=0.8)
+    ax1.tick_params(which='minor', length=2.0, width=0.6)
+    ax2.tick_params(which='minor', length=2.0, width=0.6)
+    ax1.margins(x=0.01, y=0.05)
+    ax2.margins(x=0.01, y=0.05)
+    ax1.set_xlabel("range (m)", fontsize=18, fontweight='bold')
+    ax2.set_xlabel("range (m)", fontsize=18, fontweight='bold')
+    ax1.set_ylabel("amplitude (dB)", fontsize=18, fontweight='bold')
+    ax2.set_ylabel("phase (rad)", fontsize=18, fontweight='bold')
+    ax1.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
             edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
-    for label in ax.get_xticklabels() + ax.get_yticklabels():
+    ax2.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
+            edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
+    for label in ax1.get_xticklabels() + ax1.get_yticklabels():
         label.set_fontsize(14)
         label.set_fontweight('bold')
 
