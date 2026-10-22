@@ -19,68 +19,78 @@ warnings.filterwarnings('ignore')
 cp.cuda.Device(0).use()
 
 def solve_c_based_cg(Y, P, h, lam, eps=1e-8,
-                     max_iter=30000, tol=1e-6, warm_start=None):
+                     max_iter=30000, tol=1e-6, warm_start=None,
+                     beta=0.0):
     N = len(P)
     dtype = Y.dtype
-    h_pad = cp.zeros((h.shape[0], N), dtype=dtype)
-    h_len = min(h.shape[1], N)
-    if h_len % 2 == 0:
-        h_pad[:, N//2 - h_len//2:N//2 + h_len//2] = cp.asarray(h[:, :h_len]) 
+    K = int(h.shape[0])
+    if K == 0:                                  # 允许空滤波器组（纯 Tikhonov）
+        H    = cp.zeros((0, N), dtype=cp.float64)
+        temp = cp.zeros(N, dtype=cp.float64)
     else:
-        h_pad[:, N//2 - h_len//2:N//2 + h_len//2 + 1] = cp.asarray(h[:, :h_len])  
-
-    H_f = cp.fft.fft(h_pad, axis=1)            # C 的特征值
-    H = cp.abs(H_f) ** 2              # C^H·C 的特征值 = |H(ω)|²
+        h_pad = cp.zeros((K, N), dtype=dtype)
+        h_len = min(h.shape[1], N)
+        if h_len % 2 == 0:
+            h_pad[:, N//2 - h_len//2:N//2 + h_len//2] = cp.asarray(h[:, :h_len])
+        else:
+            h_pad[:, N//2 - h_len//2:N//2 + h_len//2 + 1] = cp.asarray(h[:, :h_len])
+        H_f = cp.fft.fft(h_pad, axis=1)         # C 的特征值
+        H   = cp.abs(H_f) ** 2                  # |H(ω)|²
+        lam = cp.asarray(lam).reshape(-1)
+        if lam.size == 1 and K > 1:             # 标量 λ 广播（不改动旧调用行为）
+            lam = cp.repeat(lam, K)
+        temp = lam[0] * H[0, :]
+        for i in range(1, K):
+            temp += lam[i] * H[i, :]
     P_sq = P ** 2
-    mu = float(cp.mean(P_sq))          # T. Chan 最优参数
-
-    temp = lam[0]*H[0, :]
-    for i in range(1, h.shape[0]):
-        temp += lam[i] * H[i, :]
-    inv_M_denom = 1.0 / (mu + eps + temp)   # 用于 M_circ^{-1}
-    # ---- 矩阵向量乘 A @ v (O(N log N)) ----
-    def matvec(v):
-        out = P_sq * v
-        w_f = cp.fft.fft(v)  
-        u = cp.fft.ifft(H * w_f, axis=1)  # (h.shape[0], N)   
-        u = cp.sum(lam[:, None] * u, axis=0)  # (N,)       
-        out += u
-        out += eps * v        
-        return out
+    mu   = float(cp.mean(P_sq))                 # T. Chan 最优参数
+    inv_M_denom = 1.0 / (mu + eps + temp)
+    # ---- 矩阵向量乘 A @ v ----
+    if K == 0:
+        def matvec(v):
+            return P_sq * v + eps * v
+    else:
+        def matvec(v):
+            out = P_sq * v
+            w_f = cp.fft.fft(v)
+            u   = cp.fft.ifft(H * w_f, axis=1)          # (K, N)
+            u   = cp.sum(lam[:, None] * u, axis=0)      # (N,)
+            out += u
+            out += eps * v
+            return out
     # ---- 预条件子 M⁻¹ @ v ----
     def precond(v):
-        v_f = cp.fft.fft(v)
-        return cp.fft.ifft(inv_M_denom * v_f)           # (M,N)
-    # ---- 右端项 b = P ⊙ Y ----
+        return cp.fft.ifft(inv_M_denom * cp.fft.fft(v))
+    # ---------------- 唯一改动 ----------------
     b = P * Y
-    # ---- 初值 (热启动或零) ----
+    if beta != 0.0:
+        b = b + beta * cp.fft.ifft(temp * cp.fft.fft(Y))   # beta * K * Y
+    # -----------------------------------------
     if warm_start is not None:
         X = warm_start.astype(dtype).copy()
     else:
         X = cp.zeros(N, dtype=dtype)
-    # ---- 预条件共轭梯度 (PCG) ----
-    r = b - matvec(X)
-    z = precond(r)
-    p = z.copy()
+    r  = b - matvec(X)
+    z  = precond(r)
+    p  = z.copy()
     rz_old = cp.real(cp.vdot(r, z))
     b_norm_sq = cp.real(cp.vdot(b, b))
     tol_sq = max(tol ** 2 * b_norm_sq, 1e-30)
     for iteration in range(max_iter):
-        Ap = matvec(p)
+        Ap  = matvec(p)
         pAp = cp.real(cp.vdot(p, Ap))
-        if pAp <= 1e-30:          # 数值保护
+        if pAp <= 1e-30:
             break
         alpha = rz_old / pAp
         X += alpha * p
         r -= alpha * Ap
         r_norm_sq = cp.real(cp.vdot(r, r))
         if r_norm_sq < tol_sq:
-            # print(f"PCG converged in {iteration+1} iterations (residual norm²={r_norm_sq:.2e})")
             break
         z = precond(r)
-        rz_new = cp.real(cp.vdot(r, z))
-        beta = rz_new / rz_old
-        p = z + beta * p
+        rz_new  = cp.real(cp.vdot(r, z))
+        beta_cg = rz_new / rz_old            # ★ 不能叫 beta
+        p = z + beta_cg * p
         rz_old = rz_new
         if iteration == max_iter - 1:
             print(f"PCG reached max iterations ({max_iter}) with residual norm²={r_norm_sq:.2e}")
@@ -446,9 +456,9 @@ if __name__ == "__main__":
   
     hy, S = build_annihilating_filter(x1, order, thresh2, filter_cnt=filter_cnt)
     lam = cp.ones((hy.shape[0])) /(Nr*hy.shape[0])
-    x_af = solve_c_based_cg(x1, Puse, hy, lam=lam, eps=0, tol=1e-8)
+    x_af = solve_c_based_cg(x1, Puse, hy, lam=lam, eps=0, tol=1e-8, beta = 1)
     hy, S = build_annihilating_filter(y, order, thresh2, filter_cnt=filter_cnt)
-    x1 = solve_c_based_cg(x1, Puse, hy, lam=lam, eps=0, tol=1e-8)
+    x1 = solve_c_based_cg(x1, Puse, hy, lam=lam, eps=0, tol=1e-8, beta = 1)
     end_af = time.time()
     print("hy shape:", hy.shape)
 
