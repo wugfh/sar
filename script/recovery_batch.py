@@ -30,17 +30,20 @@ if focus.shape[0] < focus.shape[1]:
 Fs = 2.5e9
 
 B = 2e9
-blk_num = 1
+blk_num = 6
 inter = focus.shape[1]//blk_num
+pad_width = inter//10
+
+array_len = pad_width*2+inter
 
 focus = focus[9500:9500+1000, :]
 [Na,Nr] = focus.shape
 batch_size = 16
 
-freq = (cp.arange(inter)-inter//2)*(Fs/inter)
+freq = (cp.arange(array_len)-array_len//2)*(Fs/array_len)
 
-win_len = 320/3000*inter
-ax = cp.arange(-inter/2, inter/2, 1)
+win_len = 320/3000*array_len
+ax = cp.arange(-array_len/2, array_len/2, 1)
 # shift = Nr//4
 shift = 0
 window =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
@@ -69,10 +72,14 @@ window = window / cp.sqrt(cp.sum(window**2))
 # P2 = P2 / cp.sqrt(cp.sum(P2**2))                            # normalise to unit energy
 # window = P2
 
-M = inter//2-1
+M = array_len//2-1
 
-filter_order = Nr//(blk_num*5)
+filter_order = M
 thresh = -30
+focus_temp = np.zeros_like(focus)
+lam = cp.ones((filter_order)) /(Nr*filter_order)*10
+norm = cp.sqrt(cp.sum(lam**2))
+
 
 for start in tqdm.tqdm(range(0, Na, batch_size), 
                     total=np.ceil(Na/batch_size), 
@@ -81,36 +88,51 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
     end = min(start + batch_size, Na)
     for blk in range(blk_num):
 
-        batch = (focus[start:end, inter*blk:inter*(blk+1)])
+        if blk == 0:
+            batch = cp.array(focus[start:end, inter*blk:inter*(blk+1)+pad_width])
+            batch = cp.pad(batch, ((0,0), (pad_width, 0)), "reflect")
+        elif blk == blk_num-1:
+            batch = cp.array(focus[start:end, inter*blk-pad_width:inter*(blk+1)])
+            batch = cp.pad(batch, ((0,0), (0, pad_width)), "reflect")
+        else:
+            batch = cp.array(focus[start:end, inter*blk-pad_width:inter*(blk+1)+pad_width])
 
         batch_fft = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(batch, axes=1), axis=1), axes=1)
-        # hy, _, k = build_annihilating_filter_batch(batch_fft, M, thresh, filter_cnt=filter_order)
-        # lam = cp.ones((hy.shape[1])) /(Nr*filter_order)
-        hy = cp.zeros((batch_fft.shape[0], 1, M))
-        batch_temp = solve_c_based_cg_batch(batch_fft, window, hy, 0, eps=1e-5)
+        hy0 = cp.zeros((batch_fft.shape[0], 1, M))
+        lam = cp.zeros((batch_fft.shape[0], filter_order)) /(Nr*filter_order)
+        batch_temp = solve_c_based_cg_batch(batch_fft, window, hy0, 0, eps=1e-6)
 
-        hy, _ , k= build_annihilating_filter_batch(batch_temp, M, thresh, filter_cnt=filter_order)
-        lam = cp.ones((hy.shape[0], hy.shape[1])) /(Nr*filter_order)
-        batch_fft = solve_c_based_cg_batch(batch_fft, window, hy, lam, eps=0)
+        hy, S , k= build_annihilating_filter_batch(batch_temp, M, thresh, filter_cnt=M)
+        S = 20*cp.log10(cp.abs(S))
+        low_S = S[:, -1:]
+        S_linear = 10**((S-low_S)/20)
+        lam1 = 1/(S_linear[:, :-1] - S_linear[:, -1:])
+        lam1_norm = cp.sqrt(cp.sum(lam1**2, axis=1, keepdims=True))
+        lam1 = lam1/lam1_norm*norm*10
+        batch_fft = solve_c_based_cg_batch(batch_fft, window, hy, lam1, eps=0)
         batch_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(batch_fft, axes=1), axis=1), axes=1)
-        focus[start:end, inter*blk:inter*(blk+1)] = batch_ifft.get()
+        focus_temp[start:end, inter*blk:inter*(blk+1)] = batch_ifft[:, pad_width:-pad_width].get()
 
+focus = focus_temp
 tif_path = f"../fig/afscan/par_focus_super_100_{filter_order}_tk.tif"
 image_abs = np.abs(focus)
 image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
 iio.imwrite(tif_path, image_norm)
 
+mat_path = f"../fig/afscan/par_focus_super_100_{filter_order}_tk.mat"
+sio.savemat(mat_path, {"focus": focus})
+
+
 freq = np.arange(-Nr/2, Nr/2, 1) * Fs/Nr
+# rect_win = np.kaiser(Nr, 3)
 rect_win = np.abs(freq) < B/2
 focus_all = np.fft.fftshift(np.fft.fft(np.fft.fftshift(np.array(focus), axes=1), axis=1), axes=1)
 focus_all = focus_all*rect_win[np.newaxis, :]
 focus_all = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(focus_all, axes=1), axis=1), axes=1)
 image_abs = np.abs(focus_all)
 image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
-iio.imwrite(f"../fig/afscan/par_focus_super_rect_100_{filter_order}.tif", image_norm)
+iio.imwrite(f"../fig/afscan/par_focus_super_rect_100_{filter_order}_tk.tif", image_norm)
 
-mat_path = f"../fig/afscan/par_focus_super_100_{filter_order}.mat"
-sio.savemat(mat_path, {"focus": focus_all})
 
 multi_60_entropy = compute_image_entropy("../fig/afscan/par_focus_super_rect_100_166.tif", bins=65536)
 multi_200_entropy = compute_image_entropy("../fig/afscan/par_focus_super_rect_100_600.tif", bins=65536)

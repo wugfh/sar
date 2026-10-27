@@ -81,8 +81,8 @@ def compute_enl(image_path, area: tuple = (400, 500, 1850, 2000)):
 def compute_psnr(x, x_true):
     x_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x)))
     x_true_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_true)))
-    x_ifft = x_ifft/cp.sqrt(cp.sum(cp.abs(x_ifft)**2))
-    x_true_ifft = x_true_ifft/cp.sqrt(cp.sum(cp.abs(x_true_ifft)**2))
+    x_ifft = x_ifft/cp.max(cp.abs(x_ifft))
+    x_true_ifft = x_true_ifft/cp.max(cp.abs(x_true_ifft))
     mse = cp.mean(cp.abs(x_ifft - x_true_ifft)**2)
     psnr = 20 * cp.log10(cp.max(cp.abs(x_ifft)) / cp.sqrt(mse))
     return psnr

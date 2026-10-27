@@ -19,78 +19,68 @@ warnings.filterwarnings('ignore')
 cp.cuda.Device(0).use()
 
 def solve_c_based_cg(Y, P, h, lam, eps=1e-8,
-                     max_iter=30000, tol=1e-6, warm_start=None,
-                     beta=0.0):
+                     max_iter=30000, tol=1e-6, warm_start=None):
     N = len(P)
     dtype = Y.dtype
-    K = int(h.shape[0])
-    if K == 0:                                  # 允许空滤波器组（纯 Tikhonov）
-        H    = cp.zeros((0, N), dtype=cp.float64)
-        temp = cp.zeros(N, dtype=cp.float64)
+    h_pad = cp.zeros((h.shape[0], N), dtype=dtype)
+    h_len = min(h.shape[1], N)
+    if h_len % 2 == 0:
+        h_pad[:, N//2 - h_len//2:N//2 + h_len//2] = cp.asarray(h[:, :h_len]) 
     else:
-        h_pad = cp.zeros((K, N), dtype=dtype)
-        h_len = min(h.shape[1], N)
-        if h_len % 2 == 0:
-            h_pad[:, N//2 - h_len//2:N//2 + h_len//2] = cp.asarray(h[:, :h_len])
-        else:
-            h_pad[:, N//2 - h_len//2:N//2 + h_len//2 + 1] = cp.asarray(h[:, :h_len])
-        H_f = cp.fft.fft(h_pad, axis=1)         # C 的特征值
-        H   = cp.abs(H_f) ** 2                  # |H(ω)|²
-        lam = cp.asarray(lam).reshape(-1)
-        if lam.size == 1 and K > 1:             # 标量 λ 广播（不改动旧调用行为）
-            lam = cp.repeat(lam, K)
-        temp = lam[0] * H[0, :]
-        for i in range(1, K):
-            temp += lam[i] * H[i, :]
+        h_pad[:, N//2 - h_len//2:N//2 + h_len//2 + 1] = cp.asarray(h[:, :h_len])  
+
+    H_f = cp.fft.fft(h_pad, axis=1)            # C 的特征值
+    H = cp.abs(H_f) ** 2              # C^H·C 的特征值 = |H(ω)|²
     P_sq = P ** 2
-    mu   = float(cp.mean(P_sq))                 # T. Chan 最优参数
-    inv_M_denom = 1.0 / (mu + eps + temp)
-    # ---- 矩阵向量乘 A @ v ----
-    if K == 0:
-        def matvec(v):
-            return P_sq * v + eps * v
-    else:
-        def matvec(v):
-            out = P_sq * v
-            w_f = cp.fft.fft(v)
-            u   = cp.fft.ifft(H * w_f, axis=1)          # (K, N)
-            u   = cp.sum(lam[:, None] * u, axis=0)      # (N,)
-            out += u
-            out += eps * v
-            return out
+    mu = float(cp.mean(P_sq))          # T. Chan 最优参数
+
+    temp = lam[0]*H[0, :]
+    for i in range(1, h.shape[0]):
+        temp += lam[i] * H[i, :]
+    inv_M_denom = 1.0 / (mu + eps + temp)   # 用于 M_circ^{-1}
+    # ---- 矩阵向量乘 A @ v (O(N log N)) ----
+    def matvec(v):
+        out = P_sq * v
+        w_f = cp.fft.fft(v)  
+        u = cp.fft.ifft(H * w_f, axis=1)  # (h.shape[0], N)   
+        u = cp.sum(lam[:, None] * u, axis=0)  # (N,)       
+        out += u
+        out += eps * v        
+        return out
     # ---- 预条件子 M⁻¹ @ v ----
     def precond(v):
-        return cp.fft.ifft(inv_M_denom * cp.fft.fft(v))
-    # ---------------- 唯一改动 ----------------
+        v_f = cp.fft.fft(v)
+        return cp.fft.ifft(inv_M_denom * v_f)           # (M,N)
+    # ---- 右端项 b = P ⊙ Y ----
     b = P * Y
-    if beta != 0.0:
-        b = b + beta * cp.fft.ifft(temp * cp.fft.fft(Y))   # beta * K * Y
-    # -----------------------------------------
+    # ---- 初值 (热启动或零) ----
     if warm_start is not None:
         X = warm_start.astype(dtype).copy()
     else:
         X = cp.zeros(N, dtype=dtype)
-    r  = b - matvec(X)
-    z  = precond(r)
-    p  = z.copy()
+    # ---- 预条件共轭梯度 (PCG) ----
+    r = b - matvec(X)
+    z = precond(r)
+    p = z.copy()
     rz_old = cp.real(cp.vdot(r, z))
     b_norm_sq = cp.real(cp.vdot(b, b))
     tol_sq = max(tol ** 2 * b_norm_sq, 1e-30)
     for iteration in range(max_iter):
-        Ap  = matvec(p)
+        Ap = matvec(p)
         pAp = cp.real(cp.vdot(p, Ap))
-        if pAp <= 1e-30:
+        if pAp <= 1e-30:          # 数值保护
             break
         alpha = rz_old / pAp
         X += alpha * p
         r -= alpha * Ap
         r_norm_sq = cp.real(cp.vdot(r, r))
         if r_norm_sq < tol_sq:
+            # print(f"PCG converged in {iteration+1} iterations (residual norm²={r_norm_sq:.2e})")
             break
         z = precond(r)
-        rz_new  = cp.real(cp.vdot(r, z))
-        beta_cg = rz_new / rz_old            # ★ 不能叫 beta
-        p = z + beta_cg * p
+        rz_new = cp.real(cp.vdot(r, z))
+        beta = rz_new / rz_old
+        p = z + beta * p
         rz_old = rz_new
         if iteration == max_iter - 1:
             print(f"PCG reached max iterations ({max_iter}) with residual norm²={r_norm_sq:.2e}")
@@ -205,7 +195,7 @@ def build_annihilating_filter(signal, M, thresh, filter_cnt = None):
 
 
     U, S, Vh = cp.linalg.svd(H_mat, full_matrices=False)
-    S = cp.abs(S) / cp.max(cp.abs(S))
+    S = S/cp.max(S)
     S = 20 * cp.log10(S)
     h1 = Vh[-1, :]
     h2 = Vh[-2, :]
@@ -345,7 +335,11 @@ if __name__ == "__main__":
     tau = cp.arange(-Nr/2, Nr/2)*1/Fs  # time axis [s]
     Kr = B / Tp
     tau_pts = cp.random.uniform(-Nr/Fs/2, Nr/Fs/2, n_pts)
-    amp_pts = cp.random.normal(0, 20, n_pts)
+    tau_pts = cp.sort(tau_pts)
+    amp_pts = cp.zeros(n_pts)
+    amp_pts[0:1000] = cp.random.normal(15, 10, n_pts//3)
+    amp_pts[1000:2000] = cp.random.normal(0, 20, n_pts//3)
+    amp_pts[2000:3000] = cp.random.normal(10, 15, n_pts//3)
     amp_pts = 10**(amp_pts/20)
     # amp_pts = 10*cp.ones(n_pts)
     # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
@@ -368,7 +362,7 @@ if __name__ == "__main__":
 
     # 4.3  Observation
     y_clean = P2 * x_true
-    SNR_dB = -10
+    SNR_dB = -1000
     if match_chirp:
         sig = 10*cp.exp(-1j * cp.pi * Kr * (tau - tau_pts[k])**2)
     else:
@@ -380,7 +374,7 @@ if __name__ == "__main__":
 
     y = y_clean + noise
     x_true = x_true/cp.sqrt(cp.sum(cp.abs(x_true)**2)) * cp.sqrt(cp.sum(cp.abs(y_clean)**2))
-    # x_true = x_true + noise
+    x_true = x_true + noise
 
     if match_chirp:
         Hm = cp.exp(-1j*cp.pi*(freq-f0)**2/Kr)
@@ -403,7 +397,7 @@ if __name__ == "__main__":
     # print(focus.shape)
     # if focus.shape[0] < focus.shape[1]:
     #     focus = focus.T
-    # y = focus[9701, :]
+    # y = focus[8700, :]
     # y = np.squeeze(y)
     # y = cp.array(y)
 
@@ -425,58 +419,129 @@ if __name__ == "__main__":
 
     noise_win = (cp.abs(freq-f0) >  B/2)
     noise_floor = cp.mean(cp.abs(y[noise_win])**2)
-    snr = 10 * cp.log10((cp.mean(cp.abs(y)**2)) / noise_floor)
+    snr = 10 * cp.log10((cp.max(cp.abs(y)**2)) / noise_floor)
     snr_real = 10 * cp.log10((cp.mean(cp.abs(y_clean)**2)) / cp.mean(cp.abs(noise)**2))
     P_enegy = 1/cp.mean(cp.abs(P2))
     P_enegy = 10 * cp.log10(P_enegy)
     thresh1 = -20.08
     thresh2 = -32.7
+    thresh = -20
     thresh = np.maximum(thresh2, -snr)
     print("estimated SNR of y: {:.2f} dB".format(snr))
     print("real SNR of y: {:.2f} dB".format(snr_real))
     print("thresh1: {:.2f} dB".format(thresh1))
     print("thresh2: {:.2f} dB".format(thresh2))
 
-    filter_cnt = Nr//5
+    filter_cnt = order
 
-    win_len = 320/3000*Nr
-    ax = cp.arange(-Nr/2, Nr/2, 1)
-    # shift = Nr//4
-    shift = 0
-    window =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
-    Puse = window
-    Puse = Puse/cp.sqrt(cp.sum(Puse**2)) 
+    # win_len = 320/3000*Nr
+    # ax = cp.arange(-Nr/2, Nr/2, 1)
+    # # shift = Nr//4
+    # shift = 0
+    # window =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
+    # Puse = window
+    # Puse = Puse/cp.sqrt(cp.sum(Puse**2)) 
+
 
     Puse = P2
     Puse = Puse/cp.sqrt(cp.sum(Puse**2))
     start_af = time.time()
+
+    
+    lam = cp.ones(Nr//5)/(Nr*Nr//5)
+    lam_norm = cp.sqrt(cp.sum(lam**2))
+    
     hy1 = cp.zeros((filter_cnt, order))
     lam = cp.zeros(hy1.shape[0]) /(Nr*hy1.shape[0])
-    x1 = solve_c_based_cg(y, Puse, hy1, lam=lam, eps=1e-5, tol=1e-8)
-  
-    hy, S = build_annihilating_filter(x1, order, thresh2, filter_cnt=filter_cnt)
-    lam = cp.ones((hy.shape[0])) /(Nr*hy.shape[0])
-    x_af = solve_c_based_cg(x1, Puse, hy, lam=lam, eps=0, tol=1e-8, beta = 1)
-    hy, S = build_annihilating_filter(y, order, thresh2, filter_cnt=filter_cnt)
-    x1 = solve_c_based_cg(x1, Puse, hy, lam=lam, eps=0, tol=1e-8, beta = 1)
+    x2 = solve_c_based_cg(y, Puse, hy1, lam=lam, eps=1e-6, tol=1e-8)
+
+
+    hy, S = build_annihilating_filter(x2, order, thresh2, filter_cnt=filter_cnt)
+    # _, Sy = build_annihilating_filter(y, order, thresh2, filter_cnt=filter_cnt)
+    
+    print("S min:", S[-10:])
+    S_linear = 10**((S)/20)
+    snr_linear = 10**((-snr)/20)
+    lam1 = 1/cp.sqrt(S_linear[-hy.shape[0]-1:-1]**2 - S_linear[-1]**2)
+    lam1 = lam1/cp.sqrt(cp.sum(lam1**2))*lam_norm
+    # print("lam1:", lam1)
+    x1 = solve_c_based_cg(y, Puse, hy, lam=lam1, eps=0, tol=1e-8)
+
+    noise_floor = cp.mean(cp.abs(x2[noise_win])**2)
+    print("snr:{}".format(snr))
+    thresh = -snr + 10*cp.log10(cp.log10(order)*order)
+    print("thresh:", thresh)
+
+    x2 = solve_c_based_cg(y, Puse, hy1, lam=lam, eps=1e-6, tol=1e-8)
+    hy, S = build_annihilating_filter(x2, order, thresh, filter_cnt=filter_cnt)
+    lam1 = 1/cp.sqrt(S_linear[-hy.shape[0]-1:-1]**2 - S_linear[-1]**2)
+    # lam1[S[-hy.shape[0]-1:-1] < thresh] = lam1[-1]
+    lam1 = lam1/cp.sqrt(cp.sum(lam1**2))*lam_norm
+    print("lam pre:", lam1)
+    x_af = solve_c_based_cg(y, Puse, hy, lam=lam1, eps=0, tol=1e-8)
+
+    # blk_num = 6
+    # inter = Nr//blk_num
+    # y_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(y)))
+    # x_af = cp.zeros_like(y_ifft)
+
+    # pad_width = inter//10
+
+    # array_len = inter+pad_width*2
+    # inter_order = array_len//(2) - 1
+    # print("inter_order:", inter_order)
+    # filter_cnt = inter_order
+    # freq_inter = (cp.arange(array_len) - array_len//2)*(Fs/array_len) + f0
+    # # Pinter = antenna_pattern_pr(freq_inter, phi-beta, 0.004871409163516, d, 48)
+    # # Pinter = Pinter**2
+    # win_len = 320/3000*array_len
+    # ax = cp.arange(-array_len/2, array_len/2, 1)
+    # # shift = Nr//4
+    # shift = 0
+    # window =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
+    # Pinter = window
+    # Pinter = Pinter/cp.sqrt(cp.sum(Pinter**2)) 
+    # for i in range(blk_num):
+    #     hy1 = cp.zeros((filter_cnt, inter_order))
+    #     lam = cp.zeros(hy1.shape[0]) /(Nr*hy1.shape[0])
+    #     if i == 0:
+    #         y_slice = cp.squeeze(y_ifft[inter*i:inter*(i+1)+pad_width])
+    #         y_slice = cp.pad(y_slice, (pad_width, 0), "reflect")
+    #     elif i == blk_num-1:
+    #         y_slice = cp.squeeze(y_ifft[inter*i-pad_width:inter*(i+1)])
+    #         y_slice = cp.pad(y_slice, (0,pad_width), "reflect")
+    #     else:
+    #         y_slice = cp.squeeze(y_ifft[inter*i-pad_width:inter*(i+1)+pad_width])
+    #     y_slice = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(y_slice)))
+    #     temp = solve_c_based_cg(y_slice, Pinter, hy1, lam=lam, eps=10**(-snr/5), tol=1e-8)
+    #     hy, S = build_annihilating_filter(temp, inter_order, thresh2, filter_cnt=filter_cnt)
+    #     S_linear = 10**((S-S[-1])/20)
+    #     lam = cp.ones((hy.shape[0])) /(Nr*hy.shape[0])
+    #     lam1 = 1/(S_linear[:-1] - S_linear[-1])
+    #     lam1 = lam1/cp.sqrt(cp.sum(lam1**2))*cp.sqrt(cp.sum(lam**2))*10
+    #     # print("lam1:", lam1)
+    #     x_af_slice = solve_c_based_cg(y_slice, Pinter, hy, lam=lam1, eps=0, tol=1e-8)
+    #     x_af_slice = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af_slice)))
+    #     x_af[inter*i:inter*(i+1)] = x_af_slice[pad_width:-pad_width]
+    # x_af = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(x_af)))
     end_af = time.time()
     print("hy shape:", hy.shape)
 
-
-
-    print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
-    start_lasso = time.time()
-    lam = 1e2
-    y_ifft = cp.fft.ifft(y)
-    p = cp.fft.ifft(Puse)
-    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
-    x = cp.fft.fft(x)
-    x_lasso = x
-    end_lasso = time.time()
-    print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
+    x_lasso = x1
+    # print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
+    # start_lasso = time.time()
+    # lam = 1e2
+    # y_ifft = cp.fft.ifft(y)
+    # p = cp.fft.ifft(Puse)
+    # x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
+    # x = cp.fft.fft(x)
+    # x_lasso = x
+    # end_lasso = time.time()
+    # print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
 
     x_af = x_af*W
     x_lasso = x_lasso*W
+    x1 = x1*W
 
     xaf_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af)))
     x_true_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_true)))
@@ -516,7 +581,7 @@ if __name__ == "__main__":
     
 
 
-    filter, _ = build_annihilating_filter(x1, order, 0)
+    filter, _ = build_annihilating_filter(x2, order, 0)
     Sy = filter_enegy(y, filter)
     Sy = Sy/cp.max(Sy)
     S_xt = filter_enegy(x_true, filter)
@@ -634,7 +699,10 @@ if __name__ == "__main__":
     plt.ylim([-60, 0])
     plt.grid(alpha=0.3)
     plt.subplot(4,1,2)
+    # for i in range(blk_num):
+    #     plt.axvline(x = xaf_ifft.shape[0]/blk_num*(i+1), color = "red")
     plt.plot(20*cp.log10(cp.abs(xaf_ifft)+1e-30).get(), label='xaf_ifft')
+
     plt.legend()
     plt.xlabel('Sample index'); plt.ylabel('Magnitude')
     plt.ylim([-60, 0])
@@ -657,7 +725,7 @@ if __name__ == "__main__":
     max_pos = cp.argmax(cp.abs(y_ifft)) 
     # print("max_pos:{}".format(max_pos))
     # max_pos = 25000
-    obsersed_len = 2500
+    obsersed_len = 1000
     y_ifft = y_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
     xaf_ifft = xaf_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
     x_lasso_ifft = x_lasso_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
@@ -669,10 +737,12 @@ if __name__ == "__main__":
 
 
     plt.figure()
-    plt.plot(20*cp.log10(cp.abs(y_ifft)+1e-30).get(), label='y')
-    plt.plot(20*cp.log10(cp.abs(xaf_ifft)+1e-30).get(), label='recovered x')
-    plt.plot(20*cp.log10(cp.abs(x_lasso_ifft)+1e-30).get(), label='lasso x')
-    plt.plot(20*cp.log10(cp.abs(x_true_ifft)+1e-30).get(), label='true x')
+    plt.plot(20*cp.log10(cp.abs(y_ifft)+1e-30).get(), label='y', linewidth=1)
+    plt.plot(20*cp.log10(cp.abs(x_true_ifft)+1e-30).get(), label='true x', linestyle='dashed', linewidth=1)
+    plt.plot(20*cp.log10(cp.abs(x_lasso_ifft)+1e-30).get(), label='lasso x', linewidth=1)
+    plt.plot(20*cp.log10(cp.abs(xaf_ifft)+1e-30).get(), label='recovered x', linewidth=1)
+
+
     plt.legend(loc = "lower right")
     plt.xlabel('Sample index'); plt.ylabel('Magnitude (dB)')
     plt.ylim([-60, 0])

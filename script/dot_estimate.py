@@ -348,7 +348,7 @@ if __name__ == "__main__":
     
 
     fscan_path = "../fig/afscan/par_focus_super_100_0.mat"
-    recovery_path = "../fig/afscan/par_focus_super_100_600.mat"
+    recovery_path = "../fig/afscan/par_focus_super_100_299_tk.mat"
     import scipy.io as sio
     fscan = sio.loadmat(fscan_path)['focus']
     recovery = sio.loadmat(recovery_path)['focus']
@@ -363,6 +363,12 @@ if __name__ == "__main__":
     # fscan_estimator.time_frequency_estimate(fscan[12500, :])
     # single_estimator.time_frequency_estimate(single[13000, :])
     spectrum = np.fft.fftshift(np.fft.fft2(np.fft.fftshift(recovery)))
+    # win = np.kaiser(spectrum.shape[1], 3)
+    Fs = 2.5e9
+    B = 2e9
+    freq = (np.arange(spectrum.shape[1]) - spectrum.shape[1]//2)*Fs/spectrum.shape[1]
+    win = np.abs(freq) < B/2
+    recovery = np.fft.ifftshift(np.fft.ifft2(np.fft.ifftshift(spectrum)))
     inter = spectrum.shape[1]
     win_len = 320/3000*inter
     ax = np.arange(-inter/2, inter/2, 1)
@@ -371,6 +377,7 @@ if __name__ == "__main__":
     window =  np.exp(-0.5 * ((ax+shift) / win_len) ** 2)
     window = window / np.sqrt(np.sum(window**2)) 
     spectrum = spectrum*window
+
     recovery_compare = np.fft.ifftshift(np.fft.ifft2(np.fft.ifftshift(spectrum)))
     max_fscan = np.abs(fscan).max()
     max_recovery = np.abs(recovery_compare).max()
@@ -412,8 +419,8 @@ if __name__ == "__main__":
         print("point cnt", len(pos))
         image = fscan[:, start:end]
         # select_pos = (622, 2039)
-        select_pos = (682, 2049)
-        # select_pos = pos[5]
+        # select_pos = (682, 2049)
+        select_pos = pos[0]
         target = image[select_pos[0]-area[0]//2:select_pos[0]+area[0]//2, select_pos[1]-area[1]//2:select_pos[1]+area[1]//2]
         target_up = fscan_estimator.upsample(np.array(target), (16, 16))
 
