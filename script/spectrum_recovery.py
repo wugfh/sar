@@ -9,6 +9,7 @@ import tv
 import time
 import scipy.io as sio
 from image_entropy import compute_psnr, ssim_1d
+from fast_capon import fast_h_power_exact
 
 plt.rc("font", family="Times New Roman")
 plt.rcParams['axes.labelweight'] = 'bold'
@@ -331,15 +332,15 @@ if __name__ == "__main__":
 
     # 4.2  Point targets  (sinusoids in frequency domain)
     n_pts = 3000
-    # tau_pts = cp.linspace(-Tp/1000, Tp/1000, n_pts)   # delays [s]    
+    # tau_pts = cp.linspace(-Tp, Tp, n_pts)   # delays [s]    
     tau = cp.arange(-Nr/2, Nr/2)*1/Fs  # time axis [s]
     Kr = B / Tp
     tau_pts = cp.random.uniform(-Nr/Fs/2, Nr/Fs/2, n_pts)
     tau_pts = cp.sort(tau_pts)
     amp_pts = cp.zeros(n_pts)
     amp_pts[0:1000] = cp.random.normal(15, 10, n_pts//3)
-    amp_pts[1000:2000] = cp.random.normal(0, 20, n_pts//3)
-    amp_pts[2000:3000] = cp.random.normal(10, 15, n_pts//3)
+    amp_pts[1000:2000] = cp.random.normal(15, 10, n_pts//3)
+    amp_pts[2000:3000] = cp.random.normal(15, 10, n_pts//3)
     amp_pts = 10**(amp_pts/20)
     # amp_pts = 10*cp.ones(n_pts)
     # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
@@ -359,10 +360,11 @@ if __name__ == "__main__":
     else:
         x_true = x_sparse
     x_true = x_true * W
+    x_clean = x_true
 
     # 4.3  Observation
     y_clean = P2 * x_true
-    SNR_dB = -1000
+    SNR_dB = -10
     if match_chirp:
         sig = 10*cp.exp(-1j * cp.pi * Kr * (tau - tau_pts[k])**2)
     else:
@@ -381,12 +383,15 @@ if __name__ == "__main__":
         y = y * Hm
         x_true = x_true * Hm
         y_clean = y_clean * Hm
+        x_clean = x_clean * Hm
+
+    psnr_y = compute_psnr(y, x_clean*P2 + noise)
+    print("PSNR of y: {:.2f} dB".format(psnr_y))
 
     order = Nr//2-1
     filter_order = order
 
     _, S_xt = build_annihilating_filter(x_true, order, filter_order)
-    S_xt = S_xt/cp.max(S_xt)
 
 
 
@@ -432,7 +437,7 @@ if __name__ == "__main__":
     print("thresh1: {:.2f} dB".format(thresh1))
     print("thresh2: {:.2f} dB".format(thresh2))
 
-    filter_cnt = order
+    filter_cnt = order+1
 
     # win_len = 320/3000*Nr
     # ax = cp.arange(-Nr/2, Nr/2, 1)
@@ -441,6 +446,8 @@ if __name__ == "__main__":
     # window =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
     # Puse = window
     # Puse = Puse/cp.sqrt(cp.sum(Puse**2)) 
+
+
 
 
     Puse = P2
@@ -455,30 +462,50 @@ if __name__ == "__main__":
     lam = cp.zeros(hy1.shape[0]) /(Nr*hy1.shape[0])
     x2 = solve_c_based_cg(y, Puse, hy1, lam=lam, eps=1e-6, tol=1e-8)
 
-
-    hy, S = build_annihilating_filter(x2, order, thresh2, filter_cnt=filter_cnt)
-    # _, Sy = build_annihilating_filter(y, order, thresh2, filter_cnt=filter_cnt)
-    
-    print("S min:", S[-10:])
-    S_linear = 10**((S)/20)
-    snr_linear = 10**((-snr)/20)
-    lam1 = 1/cp.sqrt(S_linear[-hy.shape[0]-1:-1]**2 - S_linear[-1]**2)
-    lam1 = lam1/cp.sqrt(cp.sum(lam1**2))*lam_norm
-    # print("lam1:", lam1)
-    x1 = solve_c_based_cg(y, Puse, hy, lam=lam1, eps=0, tol=1e-8)
-
+    noise_win = (cp.abs(freq-f0) >  B/2)
     noise_floor = cp.mean(cp.abs(x2[noise_win])**2)
-    print("snr:{}".format(snr))
-    thresh = -snr + 10*cp.log10(cp.log10(order)*order)
-    print("thresh:", thresh)
+    snr = 10 * cp.log10((cp.max(cp.abs(x2)**2)) / noise_floor)
+    thresh = -snr - 20*cp.log10(4)
 
-    x2 = solve_c_based_cg(y, Puse, hy1, lam=lam, eps=1e-6, tol=1e-8)
     hy, S = build_annihilating_filter(x2, order, thresh, filter_cnt=filter_cnt)
-    lam1 = 1/cp.sqrt(S_linear[-hy.shape[0]-1:-1]**2 - S_linear[-1]**2)
-    # lam1[S[-hy.shape[0]-1:-1] < thresh] = lam1[-1]
+    cnt = cp.ceil(S.shape[0]*0.9).astype(int)
+    print("residual filter:", S.shape[0]-cnt)
+    hy = hy[:cnt, :]
+    S = S[:cnt]
+    S_linear = 10**((S)/20)
+    lam1 = 1/(S_linear**2)
     lam1 = lam1/cp.sqrt(cp.sum(lam1**2))*lam_norm
-    print("lam pre:", lam1)
-    x_af = solve_c_based_cg(y, Puse, hy, lam=lam1, eps=0, tol=1e-8)
+    # print("lam pre:", lam1)
+    h_pad = cp.zeros((hy.shape[0], Nr), dtype=hy.dtype)
+    h_len = min(hy.shape[1], Nr)
+    if h_len % 2 == 0:
+        h_pad[:, Nr//2 - h_len//2:Nr//2 + h_len//2] = cp.asarray(hy[:, :h_len]) 
+    else:
+        h_pad[:, Nr//2 - h_len//2:Nr//2 + h_len//2 + 1] = cp.asarray(hy[:, :h_len])  
+    hy = h_pad
+    hy_fft = cp.fft.fft(hy, axis=1)
+    hy_fft = cp.abs(hy_fft)**2
+    hy_fft = (cp.sum((hy_fft*lam1[:, None]), axis=0))
+    hy_fft = cp.sqrt(hy_fft)
+
+    print("hy_fft shape:", hy_fft.shape)
+    hy = cp.fft.ifft(hy_fft)
+    x1 = solve_c_based_cg(y, Puse, hy[None,:], lam=cp.array([1]), eps=0, tol=1e-8)
+
+    p = 2
+    hy_fft1 = fast_h_power_exact(x2, order)
+    hy_fft1 = cp.sqrt(hy_fft1)
+
+    hy_fft1 = hy_fft1/cp.sqrt(cp.sum(cp.abs(hy_fft1)**2))*cp.sqrt(cp.sum(cp.abs(hy_fft)**2))
+
+    hy1 = cp.fft.ifft(hy_fft1)
+    lam = cp.sqrt(cp.sum(cp.abs(hy)**2))/cp.sqrt(cp.sum(cp.abs(hy1)**2))
+    x_af = solve_c_based_cg(y, Puse, hy1[None,:], lam=cp.array([1]), eps=0, tol=1e-8)
+    
+
+    # x_lasso = cp.fft.ifft((1/hy_fft1)**2)
+
+
 
     # blk_num = 6
     # inter = Nr//blk_num
@@ -526,18 +553,16 @@ if __name__ == "__main__":
     # x_af = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(x_af)))
     end_af = time.time()
     print("hy shape:", hy.shape)
-
-    x_lasso = x1
-    # print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
-    # start_lasso = time.time()
-    # lam = 1e2
-    # y_ifft = cp.fft.ifft(y)
-    # p = cp.fft.ifft(Puse)
-    # x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
-    # x = cp.fft.fft(x)
-    # x_lasso = x
-    # end_lasso = time.time()
-    # print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
+    print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
+    start_lasso = time.time()
+    lam = 1e2
+    y_ifft = cp.fft.ifft(y)
+    p = cp.fft.ifft(Puse)
+    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
+    x = cp.fft.fft(x)
+    x_lasso = x
+    end_lasso = time.time()
+    print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
 
     x_af = x_af*W
     x_lasso = x_lasso*W
@@ -725,7 +750,7 @@ if __name__ == "__main__":
     max_pos = cp.argmax(cp.abs(y_ifft)) 
     # print("max_pos:{}".format(max_pos))
     # max_pos = 25000
-    obsersed_len = 1000
+    obsersed_len = 2500
     y_ifft = y_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
     xaf_ifft = xaf_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
     x_lasso_ifft = x_lasso_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]

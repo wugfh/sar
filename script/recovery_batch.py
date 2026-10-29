@@ -9,6 +9,7 @@ import scipy.io as sio
 import imageio as iio
 from matplotlib import font_manager
 from image_entropy import compute_image_entropy, compute_enl
+from fast_capon import fast_h_power_exact
 
 
 my_font = font_manager.FontProperties(fname="C:/Windows/Fonts/simsun.ttc")
@@ -108,7 +109,7 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
         S_linear = 10**((S-low_S)/20)
         lam1 = 1/(S_linear[:, :-1] - S_linear[:, -1:])
         lam1_norm = cp.sqrt(cp.sum(lam1**2, axis=1, keepdims=True))
-        lam1 = lam1/lam1_norm*norm*10
+        lam1 = lam1/lam1_norm*norm
         batch_fft = solve_c_based_cg_batch(batch_fft, window, hy, lam1, eps=0)
         batch_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(batch_fft, axes=1), axis=1), axes=1)
         focus_temp[start:end, inter*blk:inter*(blk+1)] = batch_ifft[:, pad_width:-pad_width].get()
