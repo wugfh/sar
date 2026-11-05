@@ -9,8 +9,6 @@ import tv
 import time
 import scipy.io as sio
 from image_entropy import compute_psnr, ssim_1d
-from fast_capon import fast_h_power_exact
-
 plt.rc("font", family="Times New Roman")
 plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['font.size'] = 14
@@ -157,7 +155,7 @@ def solve_c_based_cg_batch(Y, P, h, lam, eps=1e-8,
         rz_old = rz_new
     return X
 
-def build_annihilating_filter_batch(signals, M, thresh, filter_cnt = None):
+def build_annihilating_filter_batch(signals, M, lam_norm):
 
     B, N = signals.shape
     H_rows = N - M
@@ -166,21 +164,17 @@ def build_annihilating_filter_batch(signals, M, thresh, filter_cnt = None):
     H_mat = signals[:, idx]
 
     _, S, Vh = cp.linalg.svd(H_mat, full_matrices=False)
-    if filter_cnt == None:
-        K = Vh.shape[1]
-        Smax = cp.abs(S).max(axis=-1, keepdims=True) 
-        S_db = 20 * cp.log10(cp.abs(S) / Smax)
-        keep = S_db < thresh
-        k = keep.sum(axis=-1).astype(cp.int32)                 # (B,)
-        Kmax = int(k.max()) if B > 0 else 0
-        Kmax = max(Kmax, 1)
-        src   = Vh[:, K - Kmax:, :] if Kmax <= K else Vh       # (B, Kmax, M+1)
-        valid = cp.arange(Kmax)[None, :] >= (Kmax - k[:, None])  # (B, Kmax) 尾部对齐
-        filters = cp.where(valid[..., None], src, 0)
-        return filters, S_db, k
+    S = S/S.max(axis=1, keepdims=True)
+    lam = 1/S**2
+    lam = lam/cp.sqrt(cp.sum(lam**2, axis=1, keepdims=True))*lam_norm
+    hp = cp.zeros((Vh.shape[0], Vh.shape[1], N), dtype=cp.complex128)
+    h_len = min(Vh.shape[1], N)
+    if h_len % 2 == 0:
+        hp[:, :, N//2 - h_len//2:N//2 + h_len//2] = cp.asarray(Vh[:, :, :h_len]) 
     else:
-        return Vh[:, -filter_cnt:, :], S, filter_cnt
-
+        hp[:, :, N//2 - h_len//2:N//2 + h_len//2 + 1] = cp.asarray(Vh[:, :, :h_len])  
+    c = cp.sum(cp.abs(cp.fft.fft(hp, axis=2)) ** 2 * lam[:, :, None], axis=1)
+    return c[:, None, :]
 
 def build_annihilating_filter(signal, M, thresh, filter_cnt = None):
     N = len(signal)
@@ -331,16 +325,16 @@ if __name__ == "__main__":
     rng = cp.random.default_rng(42)
 
     # 4.2  Point targets  (sinusoids in frequency domain)
-    n_pts = 3000
+    n_pts = (Nr//3)*3
     # tau_pts = cp.linspace(-Tp, Tp, n_pts)   # delays [s]    
     tau = cp.arange(-Nr/2, Nr/2)*1/Fs  # time axis [s]
     Kr = B / Tp
     tau_pts = cp.random.uniform(-Nr/Fs/2, Nr/Fs/2, n_pts)
     tau_pts = cp.sort(tau_pts)
     amp_pts = cp.zeros(n_pts)
-    amp_pts[0:1000] = cp.random.normal(15, 10, n_pts//3)
-    amp_pts[1000:2000] = cp.random.normal(15, 10, n_pts//3)
-    amp_pts[2000:3000] = cp.random.normal(15, 10, n_pts//3)
+    amp_pts[0:n_pts//3] = cp.random.normal(15, 10, n_pts//3)
+    amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(15, 10, n_pts//3)
+    amp_pts[n_pts//3*2:] = cp.random.normal(15, 10, n_pts//3)
     amp_pts = 10**(amp_pts/20)
     # amp_pts = 10*cp.ones(n_pts)
     # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
@@ -364,7 +358,7 @@ if __name__ == "__main__":
 
     # 4.3  Observation
     y_clean = P2 * x_true
-    SNR_dB = -10
+    SNR_dB = 0
     if match_chirp:
         sig = 10*cp.exp(-1j * cp.pi * Kr * (tau - tau_pts[k])**2)
     else:
@@ -395,14 +389,14 @@ if __name__ == "__main__":
 
 
 
-    # path = "F:\\sar\\fig\\afscan\\focus_all_100.mat"
+    # path = "F:\\sar\\fig\\afscan\\focus_all_130.mat"
 
     # focus = sio.loadmat(path)['focus_all']
-
+    # data_start = 800+9000
     # print(focus.shape)
     # if focus.shape[0] < focus.shape[1]:
     #     focus = focus.T
-    # y = focus[8700, :]
+    # y = focus[data_start, :]
     # y = np.squeeze(y)
     # y = cp.array(y)
 
@@ -455,21 +449,30 @@ if __name__ == "__main__":
     start_af = time.time()
 
     
-    lam = cp.ones(Nr//5)/(Nr*Nr//5)
+    lam = cp.ones(Nr)/(Nr*Nr)*5
     lam_norm = cp.sqrt(cp.sum(lam**2))
+
     
     hy1 = cp.zeros((filter_cnt, order))
     lam = cp.zeros(hy1.shape[0]) /(Nr*hy1.shape[0])
-    x2 = solve_c_based_cg(y, Puse, hy1, lam=lam, eps=1e-6, tol=1e-8)
+    
+    # P_x2 = cp.squeeze((cp.abs(cp.array(y))))
+    # P_x2 = cp.convolve(P_x2, cp.ones(int(10))/int(10), mode='same')
+    # P_x2 = P_x2/cp.sqrt(cp.sum(P_x2**2))
+    # Puse = P_x2
+    P_x2 = Puse
+    x2 = solve_c_based_cg(y, P_x2, hy1, lam=lam, eps=1e-6, tol=1e-8)
 
     noise_win = (cp.abs(freq-f0) >  B/2)
     noise_floor = cp.mean(cp.abs(x2[noise_win])**2)
     snr = 10 * cp.log10((cp.max(cp.abs(x2)**2)) / noise_floor)
+    print("lam norm:", 20*cp.log10(lam_norm))
+    print("snr:", -snr)
     thresh = -snr - 20*cp.log10(4)
 
     hy, S = build_annihilating_filter(x2, order, thresh, filter_cnt=filter_cnt)
-    cnt = cp.ceil(S.shape[0]*0.9).astype(int)
-    print("residual filter:", S.shape[0]-cnt)
+    cnt = cp.ceil(S.shape[0]).astype(int)
+
     hy = hy[:cnt, :]
     S = S[:cnt]
     S_linear = 10**((S)/20)
@@ -484,30 +487,65 @@ if __name__ == "__main__":
         h_pad[:, Nr//2 - h_len//2:Nr//2 + h_len//2 + 1] = cp.asarray(hy[:, :h_len])  
     hy = h_pad
     hy_fft = cp.fft.fft(hy, axis=1)
-    hy_fft = cp.abs(hy_fft)**2
-    hy_fft = (cp.sum((hy_fft*lam1[:, None]), axis=0))
+    # hy_fft_p = (cp.sum((hy_fft*lam1[:, None]), axis=0))
+    # hy_fft_p = cp.sqrt(hy_fft_p)
+
+    hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
     hy_fft = cp.sqrt(hy_fft)
 
-    print("hy_fft shape:", hy_fft.shape)
+    hy_fft = hy_fft/cp.sqrt(cp.sum(cp.abs(hy_fft)**2))
+
     hy = cp.fft.ifft(hy_fft)
+    cnt = 10
+
     x1 = solve_c_based_cg(y, Puse, hy[None,:], lam=cp.array([1]), eps=0, tol=1e-8)
 
-    p = 2
-    hy_fft1 = fast_h_power_exact(x2, order)
-    hy_fft1 = cp.sqrt(hy_fft1)
 
-    hy_fft1 = hy_fft1/cp.sqrt(cp.sum(cp.abs(hy_fft1)**2))*cp.sqrt(cp.sum(cp.abs(hy_fft)**2))
+    hy, S = build_annihilating_filter(x1, order, thresh, filter_cnt=filter_cnt)
+    cnt = cp.ceil(S.shape[0]).astype(int)
 
-    hy1 = cp.fft.ifft(hy_fft1)
-    lam = cp.sqrt(cp.sum(cp.abs(hy)**2))/cp.sqrt(cp.sum(cp.abs(hy1)**2))
-    x_af = solve_c_based_cg(y, Puse, hy1[None,:], lam=cp.array([1]), eps=0, tol=1e-8)
-    
+    hy = hy[:cnt, :]
+    S = S[:cnt]
+    S_linear = 10**((S)/20)
+    lam1 = 1/(S_linear**1)
+    lam1 = lam1/cp.sqrt(cp.sum(lam1**2))*lam_norm
+    # print("lam pre:", lam1)
+    h_pad = cp.zeros((hy.shape[0], Nr), dtype=hy.dtype)
+    h_len = min(hy.shape[1], Nr)
+    if h_len % 2 == 0:
+        h_pad[:, Nr//2 - h_len//2:Nr//2 + h_len//2] = cp.asarray(hy[:, :h_len]) 
+    else:
+        h_pad[:, Nr//2 - h_len//2:Nr//2 + h_len//2 + 1] = cp.asarray(hy[:, :h_len])  
+    hy = h_pad
+    hy_fft = cp.fft.fft(hy, axis=1)
+    # hy_fft_p = (cp.sum((hy_fft*lam1[:, None]), axis=0))
+    # hy_fft_p = cp.sqrt(hy_fft_p)
 
-    # x_lasso = cp.fft.ifft((1/hy_fft1)**2)
+    hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
+    hy_fft = cp.sqrt(hy_fft)
+
+    hy_fft = hy_fft/cp.sqrt(cp.sum(cp.abs(hy_fft)**2))
+
+    hy = cp.fft.ifft(hy_fft)
+    x_af = solve_c_based_cg(y, Puse, hy[None,:], lam=cp.array([1]), eps=0, tol=1e-8)
+    x2 = x1
+    # for i in range(1):
+    #     hy_x_true = 1/cp.abs(cp.fft.fft(x2))
+    #     hy_x_true = hy_x_true/cp.sqrt(cp.sum(cp.abs(hy_x_true)**2))*cp.sqrt(cp.sum(cp.abs(hy_fft)**2))
+
+    #     hy = cp.fft.ifft(hy_x_true)
+    #     x_af = solve_c_based_cg(y, Puse, hy[None,:], lam=cp.array([100]), eps=0, tol=1e-8)
+    #     x2 = x_af
+        
+
+    # x_lasso = cp.fft.ifft(1/hy_fft**2)
+
+    # x_af = solve_c_based_cg(y, Puse, hy[None,:], lam=cp.array([1]), eps=0, tol=1e-8)
 
 
 
-    # blk_num = 6
+
+    # blk_num = 2
     # inter = Nr//blk_num
     # y_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(y)))
     # x_af = cp.zeros_like(y_ifft)
@@ -517,17 +555,12 @@ if __name__ == "__main__":
     # array_len = inter+pad_width*2
     # inter_order = array_len//(2) - 1
     # print("inter_order:", inter_order)
-    # filter_cnt = inter_order
-    # freq_inter = (cp.arange(array_len) - array_len//2)*(Fs/array_len) + f0
-    # # Pinter = antenna_pattern_pr(freq_inter, phi-beta, 0.004871409163516, d, 48)
-    # # Pinter = Pinter**2
-    # win_len = 320/3000*array_len
-    # ax = cp.arange(-array_len/2, array_len/2, 1)
-    # # shift = Nr//4
-    # shift = 0
-    # window =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
-    # Pinter = window
-    # Pinter = Pinter/cp.sqrt(cp.sum(Pinter**2)) 
+    # filter_cnt = inter_order+1
+    # freq_inter = (cp.arange(array_len)-array_len//2)*(Fs/array_len)
+    # Pinter = antenna_pattern_pr(freq_inter, phi-beta, 0.004871409163516, d, 48)
+    # Pinter = Pinter ** 2
+    # Pinter = Pinter/cp.sqrt(cp.sum(Pinter**2))
+
     # for i in range(blk_num):
     #     hy1 = cp.zeros((filter_cnt, inter_order))
     #     lam = cp.zeros(hy1.shape[0]) /(Nr*hy1.shape[0])
@@ -540,17 +573,40 @@ if __name__ == "__main__":
     #     else:
     #         y_slice = cp.squeeze(y_ifft[inter*i-pad_width:inter*(i+1)+pad_width])
     #     y_slice = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(y_slice)))
+    #     Ny = y_slice.shape[0]
+        
+    #     Pinter = cp.squeeze((cp.abs(cp.array(y_slice))))
+    #     Pinter = cp.convolve(Pinter, cp.ones(int(10))/int(10), mode='same')
+    #     Pinter = Pinter/cp.sqrt(cp.sum(Pinter**2))
     #     temp = solve_c_based_cg(y_slice, Pinter, hy1, lam=lam, eps=10**(-snr/5), tol=1e-8)
     #     hy, S = build_annihilating_filter(temp, inter_order, thresh2, filter_cnt=filter_cnt)
-    #     S_linear = 10**((S-S[-1])/20)
-    #     lam = cp.ones((hy.shape[0])) /(Nr*hy.shape[0])
-    #     lam1 = 1/(S_linear[:-1] - S_linear[-1])
+    #     S_linear = 10**((S)/20)
+
+    #     lam = cp.ones((hy.shape[0])) /(Ny*hy.shape[0])
+    #     lam1 = 1/(S_linear**2)
     #     lam1 = lam1/cp.sqrt(cp.sum(lam1**2))*cp.sqrt(cp.sum(lam**2))*10
+
+    #     h_pad = cp.zeros((hy.shape[0], Ny), dtype=hy.dtype)
+    #     h_len = min(hy.shape[1], Ny)
+    #     if h_len % 2 == 0:
+    #         h_pad[:, Ny//2 - h_len//2:Ny//2 + h_len//2] = cp.asarray(hy[:, :h_len]) 
+    #     else:
+    #         h_pad[:, Ny//2 - h_len//2:Ny//2 + h_len//2 + 1] = cp.asarray(hy[:, :h_len])  
+    #     hy = h_pad
+
+    #     hy_fft = cp.fft.fft(hy, axis=1)
+
+    #     hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
+    #     hy_fft = cp.sqrt(hy_fft) 
+    #     hy = cp.fft.ifft(hy_fft)
     #     # print("lam1:", lam1)
-    #     x_af_slice = solve_c_based_cg(y_slice, Pinter, hy, lam=lam1, eps=0, tol=1e-8)
+    #     # print(y_slice.shape, Pinter.shape, hy.shape)
+    #     x_af_slice = solve_c_based_cg(y_slice, Pinter, hy[None, :], lam=cp.array([1]), eps=0, tol=1e-8)
     #     x_af_slice = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af_slice)))
     #     x_af[inter*i:inter*(i+1)] = x_af_slice[pad_width:-pad_width]
     # x_af = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(x_af)))
+
+
     end_af = time.time()
     print("hy shape:", hy.shape)
     print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
@@ -657,7 +713,7 @@ if __name__ == "__main__":
     plt.subplot(3,1,1)
     plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(y)/cp.max(cp.abs(y))+1e-30).get(), label='y')
     plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(P2)/cp.max(cp.abs(P2))+1e-30).get(), label='window')
-    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(Puse)/cp.max(cp.abs(Puse))+1e-30).get(), label='window used')
+    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(P_x2)/cp.max(cp.abs(P_x2))+1e-30).get(), label='window used')
     plt.legend()
     plt.xlabel('Frequency / GHz'); plt.ylabel('Magnitude (dB)')
     plt.ylim([-60, 0])
@@ -750,7 +806,7 @@ if __name__ == "__main__":
     max_pos = cp.argmax(cp.abs(y_ifft)) 
     # print("max_pos:{}".format(max_pos))
     # max_pos = 25000
-    obsersed_len = 2500
+    obsersed_len = 1000
     y_ifft = y_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
     xaf_ifft = xaf_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
     x_lasso_ifft = x_lasso_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]

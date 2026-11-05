@@ -445,7 +445,7 @@ def process(prefix, example_tag):
 
     focus_all = []
     for i in range(int(cnt)):
-        image_start = int(11000-800)
+        image_start = int(13000)
         print("processing image part: {}-{}".format(image_start, image_start+process_len))
 
         image_end = np.minimum(image_start + process_len, afscan.sig_all.shape[1])
@@ -498,10 +498,10 @@ def process(prefix, example_tag):
 
 
 
-        # afscan.Kfscan = afscan.estimate_kfscan(cp.array(afscan.sig))
-        # afscan.sig = afscan.fscan_dramp(cp.array(afscan.sig))
-        # fc = afscan.estimate_fscan_center(cp.array(afscan.sig))
-        # afscan.sig = afscan.fscan_shift(cp.array(afscan.sig), fc)
+        afscan.Kfscan = afscan.estimate_kfscan(cp.array(afscan.sig))
+        afscan.sig = afscan.fscan_dramp(cp.array(afscan.sig))
+        fc = afscan.estimate_fscan_center(cp.array(afscan.sig))
+        afscan.sig = afscan.fscan_shift(cp.array(afscan.sig), fc)
         # plot_raw_sig(afscan.sig)
 
         # afscan.sig = afscan.fscan_super_resolution_filter(cp.array(afscan.sig))
@@ -509,7 +509,7 @@ def process(prefix, example_tag):
         
         # afscan.sig = afscan.fscan_shift(cp.array(afscan.sig), -fc)
         # afscan.sig = afscan.fscan_reramp(cp.array(afscan.sig))
-        afscan.sig = afscan.sig
+        afscan.sig = afscan.sig.get()
 
         plt.figure()
         plt.imshow(np.abs(np.fft.fftshift(np.fft.fft2(np.fft.fftshift(afscan.sig)))), aspect='auto')
@@ -529,9 +529,9 @@ def process(prefix, example_tag):
     # gc.collect()
     focus_all = np.concatenate(focus_all, axis=1)
 
-    sio.savemat("../../../fig/afscan/focus_all_100_single.mat", {"focus_all": focus_all})
+    sio.savemat("../../../fig/afscan/focus_all_130.mat", {"focus_all": focus_all})
 
-    tif_path = f"../../../fig/afscan/part_focus_super_100_single.tif"
+    tif_path = f"../../../fig/afscan/part_focus_130.tif"
     image_abs = np.abs(focus_all)
     image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
     iio.imwrite(tif_path, image_norm)
@@ -542,7 +542,7 @@ def process(prefix, example_tag):
     focus_all = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(focus_all, axes=1), axis=1), axes=1)
     image_abs = np.abs(focus_all)
     image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
-    iio.imwrite("../../../fig/afscan/par_focus_super_kaiser_100_one.tif", image_norm)
+    iio.imwrite("../../../fig/afscan/par_focus_super_kaiser_130.tif", image_norm)
 
     threshold = np.percentile(image_abs, 99)
     image_abs[image_abs > threshold] = threshold
@@ -556,8 +556,8 @@ def process(prefix, example_tag):
 if __name__ == "__main__":
     cp.cuda.Device(0).use()
     prefix = "F:/sar/data/2024_4_fs_data/"
-    for i in range(5,6):
-        example_tag = f'example_19_part{i}'
+    for i in range(6,7):
+        example_tag = f'example_10_part{i}'
         p = Process(target=process, args=(prefix, example_tag))
         p.start()
         p.join()

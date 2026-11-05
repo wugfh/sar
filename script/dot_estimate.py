@@ -6,6 +6,7 @@ import matplotlib.pyplot as plt
 import cv2
 import h5py
 from skimage.metrics import structural_similarity as ssim
+import imageio as iio
 plt.rc("font", family="Times New Roman")
 plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 14
@@ -219,7 +220,7 @@ class DotEstimator:
             # print("azimuth pslr: ", self.get_pslr(fscan_atarget))
             range_pslr.append(self.get_pslr(fscan_rtarget))
             # azimuth_pslr.append(self.get_pslr(fscan_atarget))
-            range_islr.append(self.get_islr(fscan_rtarget))
+            # range_islr.append(self.get_islr(fscan_rtarget))
             # azimuth_islr.append(self.get_islr(fscan_atarget))
             # print("range islr: ", self.get_islr(fscan_rtarget))
             # print("azimuth islr: ", self.get_islr(fscan_atarget))
@@ -244,7 +245,7 @@ class DotEstimator:
         look_angle = np.array(look_angle)
         look_angle = look_angle[range_pslr < -8]
         range_res = range_res[range_pslr < -8]
-        range_islr = range_islr[range_pslr < -8]
+        # range_islr = range_islr[range_pslr < -8]
         range_pslr = range_pslr[range_pslr < -8]
 
         # azimuth_res = azimuth_res[azimuth_pslr < -8]
@@ -256,8 +257,8 @@ class DotEstimator:
         print("range resolution std: {} m".format(range_res.std()))
         print("range pslr: {} dB".format(range_pslr.mean()))
         print("range pslr std: {} dB".format(range_pslr.std()))
-        print("range islr: {} dB".format(range_islr.mean()))
-        print("range islr std: {} dB".format(range_islr.std()))
+        # print("range islr: {} dB".format(range_islr.mean()))
+        # print("range islr std: {} dB".format(range_islr.std()))
 
         # print("azimuth resolution: {} m".format(azimuth_res.mean()))
         # print("azimuth resolution std: {} m".format(azimuth_res.std()))
@@ -309,10 +310,11 @@ class DotEstimator:
         f = np.fft.fftshift(f)
         f = np.flip(f)
         Zxx = np.fft.fftshift(Zxx, axes=0)
+        Zxx = Zxx/np.max(np.abs(Zxx))
 
-        spec_db = 20 * np.log10(np.abs(Zxx) + 1e-12)
+        spec_db = 20 * np.log10(np.abs(Zxx) + 1e-12) # Normalize to 0 dB
         plt.figure(figsize=(8, 4))
-        plt.pcolormesh(t*1e6, f/1e9, spec_db, shading='gouraud', cmap='jet')
+        plt.pcolormesh(t*1e6, f/1e9, spec_db, shading='gouraud', cmap='jet', vmin=-60, vmax=0)
         plt.xlabel('time (us)', fontsize=18, fontweight='bold')
         plt.ylabel('frequency (GHz)', fontsize=18, fontweight='bold')
         cb = plt.colorbar(label='amplitude (dB)')
@@ -347,8 +349,8 @@ if __name__ == "__main__":
 
     
 
-    fscan_path = "../fig/afscan/par_focus_super_100_0.mat"
-    recovery_path = "../fig/afscan/par_focus_super_100_299_tk.mat"
+    fscan_path = "../fig/afscan/par_focus_super_130_0_win1.mat"
+    recovery_path = "../fig/afscan/par_focus_super_130_599_win1.mat"
     import scipy.io as sio
     fscan = sio.loadmat(fscan_path)['focus']
     recovery = sio.loadmat(recovery_path)['focus']
@@ -360,15 +362,21 @@ if __name__ == "__main__":
     #     recovery = np.array(recovery)
 
 
-    # fscan_estimator.time_frequency_estimate(fscan[12500, :])
-    # single_estimator.time_frequency_estimate(single[13000, :])
+    fscan_estimator.time_frequency_estimate(fscan[70, :])
+    recovery_estimator.time_frequency_estimate(recovery[70, :])
     spectrum = np.fft.fftshift(np.fft.fft2(np.fft.fftshift(recovery)))
     # win = np.kaiser(spectrum.shape[1], 3)
     Fs = 2.5e9
     B = 2e9
     freq = (np.arange(spectrum.shape[1]) - spectrum.shape[1]//2)*Fs/spectrum.shape[1]
     win = np.abs(freq) < B/2
+    # win = np.kaiser(fscan.shape[1], 10)
     recovery = np.fft.ifftshift(np.fft.ifft2(np.fft.ifftshift(spectrum)))
+
+    image_abs = np.abs(recovery)
+    image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
+    iio.imwrite(f"../fig/afscan/par_focus_super_rect_100_{299}_tk_win.tif", image_norm)
+
     inter = spectrum.shape[1]
     win_len = 320/3000*inter
     ax = np.arange(-inter/2, inter/2, 1)
@@ -420,7 +428,7 @@ if __name__ == "__main__":
         image = fscan[:, start:end]
         # select_pos = (622, 2039)
         # select_pos = (682, 2049)
-        select_pos = pos[0]
+        select_pos = pos[1]
         target = image[select_pos[0]-area[0]//2:select_pos[0]+area[0]//2, select_pos[1]-area[1]//2:select_pos[1]+area[1]//2]
         target_up = fscan_estimator.upsample(np.array(target), (16, 16))
 
@@ -438,10 +446,10 @@ if __name__ == "__main__":
         fscan_rtarget = fscan_rtarget/np.max(fscan_rtarget)
         max_pos = np.unravel_index(np.argmax(np.abs(target)), target.shape)
         phase = np.angle(np.squeeze(target[max_pos[0], :]))
-        phase = np.unwrap(phase)
+        phase1 = np.unwrap(phase)
         x_dr = np.linspace(dr[0], dr[1], len(fscan_rtarget))
         ax1.plot(x_dr, 20*np.log10(fscan_rtarget), label=label_text, linewidth=2, color=color, linestyle=style)
-        ax2.plot(x_dr, phase, label=label_text, linewidth=2, color=color, linestyle=style)
+        # ax2.plot(x_dr, phase, label=label_text, linewidth=2, color=color, linestyle=style)
 
         
         label_text = "recovery"
@@ -479,11 +487,13 @@ if __name__ == "__main__":
         max_pos = np.unravel_index(np.argmax(np.abs(target)), target.shape)
         phase = np.angle(np.squeeze(target[max_pos[0], :]))
         phase = np.unwrap(phase)
+        phase_diff = (phase-phase1)
+        phase_diff = phase_diff - np.round(phase_diff/(2*np.pi))*2*np.pi
         fscan_rtarget = fscan_rtarget/np.max(fscan_rtarget)
         x_dr = np.linspace(dr[0], dr[1], len(fscan_rtarget))
         plt.subplot(2,1,1)
         ax1.plot(x_dr, 20*np.log10(fscan_rtarget), label=label_text, linewidth=2, color=color, linestyle=style)
-        ax2.plot(x_dr, phase, label=label_text, linewidth=2, color=color, linestyle=style)
+        ax2.plot(x_dr, phase_diff, label=label_text, linewidth=2, color=color, linestyle=style)
 
     ax1.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
     ax2.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
