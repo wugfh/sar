@@ -349,8 +349,8 @@ if __name__ == "__main__":
 
     
 
-    fscan_path = "../fig/afscan/par_focus_super_130_0_win1.mat"
-    recovery_path = "../fig/afscan/par_focus_super_130_599_win1.mat"
+    fscan_path = "../fig/afscan/par_focus_super_70_0_win_sm.mat"
+    recovery_path = "../fig/afscan/par_focus_super_70_299_win_sm.mat"
     import scipy.io as sio
     fscan = sio.loadmat(fscan_path)['focus']
     recovery = sio.loadmat(recovery_path)['focus']
@@ -428,7 +428,7 @@ if __name__ == "__main__":
         image = fscan[:, start:end]
         # select_pos = (622, 2039)
         # select_pos = (682, 2049)
-        select_pos = pos[1]
+        select_pos = pos[0]
         target = image[select_pos[0]-area[0]//2:select_pos[0]+area[0]//2, select_pos[1]-area[1]//2:select_pos[1]+area[1]//2]
         target_up = fscan_estimator.upsample(np.array(target), (16, 16))
 

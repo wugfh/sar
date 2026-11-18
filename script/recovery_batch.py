@@ -19,7 +19,8 @@ plt.rc("font", family=my_font.get_name())
 plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 14
 
-path = "F:\\sar\\fig\\afscan\\focus_all_130.mat"
+part = 130
+path = f"F:\\sar\\fig\\afscan\\focus_all_{part}.mat"
 
 
 focus = sio.loadmat(path)['focus_all']
@@ -38,13 +39,12 @@ pad_width = inter//10
 array_len = pad_width*2+inter
 
 start_100 = 9500
-start_70 = 9300
+start_70 = 7300
 start_130 = 9000
-part = 130
 
 focus = focus[start_130:start_130+1000, :]
 [Na,Nr] = focus.shape
-batch_size = 1
+batch_size = 8
 
 freq = (cp.arange(array_len)-array_len//2)*(Fs/array_len)
 
@@ -104,35 +104,28 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
             batch = cp.array(focus[start:end, inter*blk-pad_width:inter*(blk+1)+pad_width])
 
         batch_fft = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(batch, axes=1), axis=1), axes=1)
-        # hy0 = cp.zeros((batch_fft.shape[0], 1, M))
-        # lam = cp.zeros((batch_fft.shape[0], filter_order)) /(Nr*filter_order)
-        # batch_temp = solve_c_based_cg_batch(batch_fft, window, hy0, 0, eps=1e-6)
+        hy0 = cp.zeros((batch_fft.shape[0], 1, M))
+        lam = cp.zeros((batch_fft.shape[0], filter_order)) /(Nr*filter_order)
+        batch_temp = solve_c_based_cg_batch(batch_fft, window, hy0, 0, eps=1e-6)
         window = cp.squeeze(cp.sum(cp.abs(batch_fft), axis=0))
         window = cp.convolve(window, cp.ones(int(10))/int(10), mode='same')
         window = window/cp.sqrt(cp.sum(window**2))
 
-        # hy = build_annihilating_filter_batch(batch_temp, M, norm)
-        # hy = cp.sqrt(hy)
-        # hy = cp.fft.ifft(hy, axis=2)
-        # batch_fft = solve_c_based_cg_batch(batch_fft, window, hy, cp.array([1]), eps=0)
-
-        lam = 1e3
-        y_ifft = cp.fft.ifft(cp.squeeze(batch_fft))
-        p = cp.fft.ifft(window)
-        x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
-        batch_fft = cp.fft.fft(x)
-        batch_fft = batch_fft[None, :]
+        hy = build_annihilating_filter_batch(batch_temp, M, norm)
+        hy = cp.sqrt(hy)
+        hy = cp.fft.ifft(hy, axis=2)
+        batch_fft = solve_c_based_cg_batch(batch_fft, window, hy, cp.array([1]), eps=0)
 
         batch_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(batch_fft, axes=1), axis=1), axes=1)
         focus_temp[start:end, inter*blk:inter*(blk+1)] = batch_ifft[:, pad_width:-pad_width].get()
 
 focus = focus_temp
-tif_path = f"../fig/afscan/par_focus_super_{part}_lasso_win1.tif"
+tif_path = f"../fig/afscan/par_focus_super_{part}_{filter_order}_win_sm.tif"
 image_abs = np.abs(focus)
 image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
 iio.imwrite(tif_path, image_norm)
 
-mat_path = f"../fig/afscan/par_focus_super_{part}_lasso_win1.mat"
+mat_path = f"../fig/afscan/par_focus_super_{part}_{filter_order}_win_sm.mat"
 sio.savemat(mat_path, {"focus": focus})
 
 
@@ -144,7 +137,7 @@ focus_all = focus_all*rect_win[np.newaxis, :]
 focus_all = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(focus_all, axes=1), axis=1), axes=1)
 image_abs = np.abs(focus_all)
 image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
-iio.imwrite(f"../fig/afscan/par_focus_super_rect_{part}_lasso_win1.tif", image_norm)
+iio.imwrite(f"../fig/afscan/par_focus_super_rect_{part}_{filter_order}_win_sm.tif", image_norm)
 
 
 multi_60_entropy = compute_image_entropy("../fig/afscan/par_focus_super_rect_100_166.tif", bins=65536)
