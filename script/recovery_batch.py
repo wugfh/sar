@@ -85,8 +85,10 @@ thresh = -30
 focus_temp = np.zeros_like(focus)
 lam = cp.ones((filter_order)) /(array_len*filter_order)*10
 norm = cp.sqrt(cp.sum(lam**2))
-
-
+print(norm)
+freq = (cp.arange(array_len)-array_len//2)*Fs/array_len
+noise_win = (cp.abs(freq) >  B/2)
+method = "shrink_cumsum"
 for start in tqdm.tqdm(range(0, Na, batch_size), 
                     total=np.ceil(Na/batch_size), 
                     desc="Super-resolution (batched GPU)"):
@@ -104,6 +106,10 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
             batch = cp.array(focus[start:end, inter*blk-pad_width:inter*(blk+1)+pad_width])
 
         batch_fft = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(batch, axes=1), axis=1), axes=1)
+
+        noise_floor = cp.mean(cp.mean(cp.abs(batch_fft[:, noise_win])**2))
+        snr = 10 * cp.log10((cp.max(cp.max(cp.abs(batch)**2))) / noise_floor)
+
         hy0 = cp.zeros((batch_fft.shape[0], 1, M))
         lam = cp.zeros((batch_fft.shape[0], filter_order)) /(Nr*filter_order)
         batch_temp = solve_c_based_cg_batch(batch_fft, window, hy0, 0, eps=1e-6)
@@ -111,21 +117,33 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
         window = cp.convolve(window, cp.ones(int(10))/int(10), mode='same')
         window = window/cp.sqrt(cp.sum(window**2))
 
-        hy = build_annihilating_filter_batch(batch_temp, M, norm)
-        hy = cp.sqrt(hy)
-        hy = cp.fft.ifft(hy, axis=2)
-        batch_fft = solve_c_based_cg_batch(batch_fft, window, hy, cp.array([1]), eps=0)
+        for i in range(0,1):
+            hy = build_annihilating_filter_batch(batch_temp, M, norm)
+            hy = cp.sqrt(hy)
+            hy = hy/cp.sqrt(cp.sum(hy**2))
+            hy = cp.fft.ifft(hy, axis=2)
+            batch_temp = solve_c_based_cg_batch(batch_fft, window, hy, cp.array([10]), eps=0)
+        batch_fft = batch_temp
+        # for i in range(batch_size):
+        #     y = batch_fft[i, :]
+        #     lam = 1e1
+        #     y_ifft = cp.fft.ifft(y)
+        #     p = cp.fft.ifft(window)
+        #     x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
+        #     x = cp.fft.fft(x)
+        #     batch_fft[i, :] = x
 
         batch_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(batch_fft, axes=1), axis=1), axes=1)
         focus_temp[start:end, inter*blk:inter*(blk+1)] = batch_ifft[:, pad_width:-pad_width].get()
+        # focus_temp[start:end, inter*blk:inter*(blk+1)] = batch_ifft[:, :].get()
 
 focus = focus_temp
-tif_path = f"../fig/afscan/par_focus_super_{part}_{filter_order}_win_sm.tif"
+tif_path = f"../fig/afscan/par_focus_super_{part}_{filter_order}_win_{method}.tif"
 image_abs = np.abs(focus)
 image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
 iio.imwrite(tif_path, image_norm)
 
-mat_path = f"../fig/afscan/par_focus_super_{part}_{filter_order}_win_sm.mat"
+mat_path = f"../fig/afscan/par_focus_super_{part}_{filter_order}_win_{method}.mat"
 sio.savemat(mat_path, {"focus": focus})
 
 
@@ -137,7 +155,7 @@ focus_all = focus_all*rect_win[np.newaxis, :]
 focus_all = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(focus_all, axes=1), axis=1), axes=1)
 image_abs = np.abs(focus_all)
 image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
-iio.imwrite(f"../fig/afscan/par_focus_super_rect_{part}_{filter_order}_win_sm.tif", image_norm)
+iio.imwrite(f"../fig/afscan/par_focus_super_rect_{part}_{filter_order}_win_{method}.tif", image_norm)
 
 
 multi_60_entropy = compute_image_entropy("../fig/afscan/par_focus_super_rect_100_166.tif", bins=65536)
