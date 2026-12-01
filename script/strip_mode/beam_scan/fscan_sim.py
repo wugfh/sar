@@ -133,18 +133,20 @@ def fscan_simulation():
     # fc = fscan_sim.estimate_fscan_center(ac)
     # ac = fscan_sim.fscan_shift(cp.array(ac), fc)
 
-    ac_fft2 = cp.fft.fftshift(cp.fft.fft2(cp.fft.fftshift(ac)))
-    plt.figure()
-    plt.imshow(cp.abs(ac_fft2).get(), aspect='auto', cmap='jet')
-    plt.savefig("../../../fig/dbf/fscan_ac_fft2.png", dpi=300)
+    # ac_fft2 = cp.fft.fftshift(cp.fft.fft2(cp.fft.fftshift(ac)))
+    # plt.figure()
+    # plt.imshow(cp.abs(ac_fft2).get(), aspect='auto', cmap='jet')
+    # plt.savefig("../../../fig/dbf/fscan_ac_fft2.png", dpi=300)
 
-    ac = fscan_sim.fscan_super_resolution_filter(cp.array(ac))
+    # ac = fscan_sim.fscan_super_resolution_filter(cp.array(ac))
 
     # ac = fscan_sim.fscan_shift(cp.array(ac), -fc)
     # ac = fscan_sim.fscan_reramp(cp.array(ac))
 
 
     image = ac
+    
+    sio.savemat(f"../../../fig/spectrum_recovery/simulation_point.mat", {"focus_all": image.get()})
 
         
     max_value = cp.abs(image).max()
@@ -300,8 +302,8 @@ def fscan_simulation():
     # plt.colorbar()
     # plt.savefig("../../../fig/dbf/fscan_image.png", dpi=300)
 
-    dot_estimator = DotEstimator(fscan_sim.points_n//3, fscan_sim.c, fscan_sim.Vr, fscan_sim.PRF, fscan_sim.Fs, "../../../fig/dbf/snr_")
-    dot_estimator.dot_estimate(image.get(), (int(1/(fscan_sim.Vr/fscan_sim.PRF)), int(3/(fscan_sim.c/(2*fscan_sim.Fs)))), 16)
+    # dot_estimator = DotEstimator(fscan_sim.points_n//3, fscan_sim.c, fscan_sim.Vr, fscan_sim.PRF, fscan_sim.Fs, "../../../fig/dbf/snr_")
+    # dot_estimator.dot_estimate(image.get(), (int(1/(fscan_sim.Vr/fscan_sim.PRF)), int(3/(fscan_sim.c/(2*fscan_sim.Fs)))), 16)
 
 
 if __name__ == '__main__':

@@ -327,24 +327,26 @@ if __name__ == "__main__":
     rng = cp.random.default_rng(42)
 
     # 4.2  Point targets  (sinusoids in frequency domain)
-    n_pts =  3000
-    # tau_pts = cp.linspace(-Tp/10, Tp/10, n_pts)   # delays [s]    
+    n_pts =  3
+    tau_pts = cp.array([-6/B, 0, 8/B])  
     tau = cp.arange(-Nr/2, Nr/2)*1/Fs  # time axis [s]
     Kr = B / Tp
-    tau_pts = cp.random.normal(-Nr/Fs/2, Nr/Fs/2, n_pts)
+    # tau_pts = cp.random.normal(-Nr/Fs/2, Nr/Fs/2, n_pts)
     tau_pts = cp.sort(tau_pts)
     amp_pts = cp.zeros(n_pts)
-    amp_pts[0:n_pts//3] = cp.random.normal(15, 10, n_pts//3)
-    amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
-    amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
-    amp_pts = 10**(amp_pts/20)
+    # amp_pts[0:n_pts//3] = cp.random.normal(15, 10, n_pts//3)
+    # amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
+    # amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
+    # amp_pts = 10**(amp_pts/20)
+    amp_pts = 100*cp.array([0.5, 1, 0.5])
     # amp_pts = 100*cp.ones(n_pts)
     # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
     x_sparse = cp.zeros(Nr, dtype=complex)
     W = cp.abs(freq - f0) < B/2
 
     match_chirp = False
-    real_data = True
+    real_data = False
+    sim_point = False
 
     for k in range(n_pts):
         if match_chirp:
@@ -368,37 +370,56 @@ if __name__ == "__main__":
     x_true = x_true * W
     x_clean = x_true
 
-    # 4.3  Observation
-    y_clean = P2 * x_true
-    SNR_dB = 140
-    sig_pow = cp.mean(cp.abs(y_clean)**2)
-    noise_power = sig_pow * 10**(-SNR_dB/20)
-    noise = (cp.random.randn(*y_clean.shape) + 1j * cp.random.randn(*y_clean.shape)) * noise_power / cp.sqrt(2)
+    SNR_dB = 60 if real_data else 25
 
-    if real_data:
-        Hm = cp.exp(-1j*cp.pi*(freq-f0)**2/Kr)
-        noise = noise * Hm
-
-    y = y_clean + noise
-    x_true = x_true/cp.sqrt(cp.sum(cp.abs(x_true)**2)) * cp.sqrt(cp.sum(cp.abs(y_clean)**2))
-    x_true = x_true
+    y_clean_f = P2 * x_true
+    x_clean_f = x_clean.copy()
 
     if match_chirp:
-        Hm = cp.exp(-1j*cp.pi*(freq-f0)**2/Kr)
+        Hm = cp.exp(-1j * cp.pi * (freq - f0) ** 2 / Kr)
+    else:
+        Hm = None
+
+    y_clean_final = y_clean_f * Hm if Hm is not None else y_clean_f
+    y_clean_t = cp.fft.ifftshift(
+        cp.fft.ifft(cp.fft.ifftshift(y_clean_final))
+    )
+
+    peak_amp = cp.max(cp.abs(y_clean_t))
+
+
+    noise_rms = peak_amp / (10 ** (SNR_dB / 20.0))
+
+    n_t = (
+        rng.standard_normal(Nr)
+        + 1j * rng.standard_normal(Nr)
+    ) * (noise_rms / cp.sqrt(2.0))
+
+    noise_f = cp.fft.fftshift(
+        cp.fft.fft(cp.fft.fftshift(n_t))
+    )
+
+    y = y_clean_f + noise_f
+
+    if match_chirp:
         y = y * Hm
         x_true = x_true * Hm
-        y_clean = y_clean * Hm
-        x_clean = x_clean * Hm
-
+        y_clean = y_clean_f * Hm
+        x_clean = x_clean_f * Hm
+    else:
+        y_clean = y_clean_f
+        x_clean = x_clean_f
+    # 最终频域噪声，后面 noise_floor 会用到
+    noise = y - y_clean
 
     order = Nr//2-1
     filter_order = order
 
  
-    # path = "F:\\sar\\fig\\afscan\\focus_all_130.mat"
+    # path = "F:\\sar\\fig\\afscan\\focus_all_100.mat"
 
     # focus = sio.loadmat(path)['focus_all']
-    # data_start = 800+9000
+    # data_start = 9500
     # print(focus.shape)
     # if focus.shape[0] < focus.shape[1]:
     #     focus = focus.T
@@ -446,14 +467,8 @@ if __name__ == "__main__":
     # P_x2 = P_x2/cp.sqrt(cp.sum(P_x2**2))
     # Puse = P_x2
     P_x2 = Puse
-    x2 = solve_c_based_cg(y, P_x2, hy1, lam=lam, eps=1e-6, tol=1e-8)
+    x2 = solve_c_based_cg(y, P_x2, hy1, lam=lam, eps=1e-4, tol=1e-8)
 
-    noise_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(noise)))
-    noise_floor = cp.mean(cp.abs(noise_ifft)**2)
-    y_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(y_clean)))
-    snr = 10 * cp.log10((cp.mean(cp.abs(y_ifft)**2)) / noise_floor)
-    print("snr:", -snr)
-    thresh = -snr - 20*cp.log10(4)
 
     hy, S = build_annihilating_filter(y, order, 0, filter_cnt=filter_cnt, return_raw=True)
     sigma1 = 10**(S[0]/20)
@@ -473,9 +488,8 @@ if __name__ == "__main__":
     hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
     hy = cp.fft.ifft(hy_fft)
 
-    lam_all = 1e-1
+    lam_all = 1
     x1 = solve_c_based_cg(y, Puse, hy[None,:], lam=cp.array([lam_all]), eps=0, tol=1e-8)
-    F_pre = direct_object(y, x1, Puse, lam_all, order, sigma1)
     F_now = None
     xt = x1
     x_pre = None
@@ -485,7 +499,7 @@ if __name__ == "__main__":
     # F.append(direct_object(y, y, Puse, lam_all, order, sigma1).get())
     psnr_list.append(compute_psnr(x1, x_true).get())
     # F.append(F_pre.get())
-    while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-2:
+    while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
         x_pre = xt
         hy, _ = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt)
         h_pad = cp.zeros((hy.shape[0], Nr), dtype=hy.dtype)
@@ -501,7 +515,7 @@ if __name__ == "__main__":
         hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
         hy = cp.fft.ifft(hy_fft)
         x_af = solve_c_based_cg(y, Puse, hy[None,:], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
-        psnr = compute_psnr(x_af, x_true)
+        psnr = compute_psnr(x_af*W, x_true)
         psnr_list.append(psnr.get())
         # F_now = direct_object(y, x_af, Puse, lam_all, order, sigma1)
         # F.append(F_now.get())
@@ -530,7 +544,10 @@ if __name__ == "__main__":
     print("hy shape:", hy.shape)
     print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
     start_lasso = time.time()
-    lam = 1e-1
+    if real_data:
+        lam = 1
+    else:
+        lam = 1e2
     y_ifft = cp.fft.ifft(y)
     p = cp.fft.ifft(Puse)
     x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
@@ -539,9 +556,24 @@ if __name__ == "__main__":
     end_lasso = time.time()
     print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
 
+
+    start_lasso = time.time()
+    if real_data:
+        lam = 1e1
+    else:
+        lam = 1
+    y_ifft = cp.fft.ifft(y)
+    p = cp.fft.ifft(Puse)
+    x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
+    x = cp.fft.fft(x)
+    x_tv = x
+    end_lasso = time.time()
+    print("Time taken for TV recovery: {:.2f} seconds".format(end_lasso - start_lasso))
+
     x_af = x_af*W
     x_lasso = x_lasso*W
-    x1 = x1*W
+    x_tv = x_tv*W
+    x1 = x2*W
 
     xaf_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af)))
     x_true_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_true)))
@@ -631,36 +663,37 @@ if __name__ == "__main__":
     f_GHz = freq / 1e9
 
     # (d) Received signal
-    plt.figure(figsize=(8, 20))
-    plt.subplot(4,1,1)
+    plt.figure(figsize=(20, 10))
+    ax = plt.subplot(2,1,1)
     plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(y)/cp.max(cp.abs(y))+1e-30).get(), label='Y')
-    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(P2)/cp.max(cp.abs(P2))+1e-30).get(), label='window')
-    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(P_x2)/cp.max(cp.abs(P_x2))+1e-30).get(), label='window used')
-    plt.legend()
-    plt.xlabel('Frequency / GHz'); plt.ylabel('Magnitude (dB)')
+    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(Puse)/cp.max(cp.abs(Puse))+1e-30).get(), label='window')
+    # plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(P_x2)/cp.max(cp.abs(P_x2))+1e-30).get(), label='window used')
+    plt.legend(loc = "upper right", prop={'size': 21})
+    plt.xlabel('Frequency / GHz', fontsize=27); plt.ylabel('Magnitude (dB)', fontsize=27)
     plt.ylim([-60, 0])
     plt.grid(alpha=0.3)
-    plt.subplot(4,1,2)
-    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(x_af)/cp.max(cp.abs(x_af))+1e-30).get(), label='x_mm')
-    plt.legend()
-    plt.xlabel('Frequency / GHz'); plt.ylabel('Magnitude (dB)')
-    plt.ylim([-60, 0])
-    plt.grid(alpha=0.3)
-    plt.subplot(4,1,3)
-    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(x_lasso)/cp.max(cp.abs(x_lasso))+1e-30).get(), label='x_lasso')
-    plt.legend()
-    plt.xlabel('Frequency / GHz'); plt.ylabel('Magnitude (dB)')
-    plt.ylim([-60, 0])
-    plt.grid(alpha=0.3)
-    plt.subplot(4,1,4)
+    # plt.subplot(4,1,2)
+    # plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(x_af)/cp.max(cp.abs(x_af))+1e-30).get(), label='x_mm')
+    # plt.legend()
+    # plt.xlabel('Frequency / GHz'); plt.ylabel('Magnitude (dB)')
+    # plt.ylim([-60, 0])
+    # plt.grid(alpha=0.3)
+    # plt.subplot(4,1,3)
+    # plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(x_lasso)/cp.max(cp.abs(x_lasso))+1e-30).get(), label='x_lasso')
+    # plt.legend()
+    # plt.xlabel('Frequency / GHz'); plt.ylabel('Magnitude (dB)')
+    # plt.ylim([-60, 0])
+    # plt.grid(alpha=0.3)
+    plt.subplot(2,1,2)
+    ax = plt.subplot(2,1,2)
     x_true = x_true/cp.max(cp.abs(x_true))
     plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(x_true)+1e-30).get(), label='X')
-    plt.legend()
-    plt.xlabel('Frequency / GHz'); plt.ylabel('Magnitude')
+    plt.legend(loc = "upper right", prop={'size': 21})
+    plt.xlabel('Frequency / GHz', fontsize=27); plt.ylabel('Magnitude (dB)', fontsize=27)
     plt.ylim([-60, 0])
     plt.grid(alpha=0.3)
     plt.tight_layout()
-    plt.savefig("../fig/spectrum_recovery/spectrum_recovery_freq.png", dpi=300)
+    plt.savefig("../fig/spectrum_recovery/spectrum_recovery_freq.pdf", dpi=300)
 
     upsample = 16
     pad_y = cp.zeros(Nr*upsample, dtype=complex)
@@ -671,27 +704,39 @@ if __name__ == "__main__":
     pad_x_lasso[Nr*upsample//2-Nr//2:Nr*upsample//2+Nr//2] = x_lasso
     pad_x_true = cp.zeros(Nr*upsample, dtype=complex)
     pad_x_true[Nr*upsample//2-Nr//2:Nr*upsample//2+Nr//2] = x_true
+    pad_x1 = cp.zeros(Nr*upsample, dtype=complex)
+    pad_x1[Nr*upsample//2-Nr//2:Nr*upsample//2+Nr//2] = x1
+    pad_x_tv = cp.zeros(Nr*upsample, dtype=complex)
+    pad_x_tv[Nr*upsample//2-Nr//2:Nr*upsample//2+Nr//2] = x_tv
 
     y = pad_y
     x_af = pad_xaf
     x_lasso = pad_x_lasso
     x_true = pad_x_true
+    x1 = pad_x1
+    x_tv = pad_x_tv
 
 
     y_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(y)))
     xaf_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af)))
     x_lasso_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_lasso)))
     x_true_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_true)))
+    x1_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x1)))
+    x_tv_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_tv)))
+
     xaf_ifft = xaf_ifft[xaf_ifft.shape[0]//2 - original_len*upsample//2 : xaf_ifft.shape[0]//2 + original_len*upsample//2]
     x_lasso_ifft = x_lasso_ifft[x_lasso_ifft.shape[0]//2 - original_len*upsample//2 : x_lasso_ifft.shape[0]//2 + original_len*upsample//2]
     x_true_ifft = x_true_ifft[x_true_ifft.shape[0]//2 - original_len*upsample//2 : x_true_ifft.shape[0]//2 + original_len*upsample//2]
     y_ifft = y_ifft[y_ifft.shape[0]//2 - original_len*upsample//2 : y_ifft.shape[0]//2 + original_len*upsample//2]
-
+    x1_ifft = x1_ifft[x1_ifft.shape[0]//2 - original_len*upsample//2 : x1_ifft.shape[0]//2 + original_len*upsample//2]
+    x_tv_ifft = x_tv_ifft[x_tv_ifft.shape[0]//2 - original_len*upsample//2 : x_tv_ifft.shape[0]//2 + original_len*upsample//2]
 
     y_ifft = y_ifft/cp.max(cp.abs(y_ifft))
     xaf_ifft = xaf_ifft/cp.max(cp.abs(xaf_ifft))
     x_lasso_ifft = x_lasso_ifft/cp.max(cp.abs(x_lasso_ifft))
     x_true_ifft = x_true_ifft/cp.max(cp.abs(x_true_ifft))
+    x1_ifft = x1_ifft/cp.max(cp.abs(x1_ifft))
+    x_tv_ifft = x_tv_ifft/cp.max(cp.abs(x_tv_ifft))
 
 
     plt.figure(figsize=(8, 12))
@@ -733,31 +778,75 @@ if __name__ == "__main__":
     xaf_ifft = xaf_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
     x_lasso_ifft = x_lasso_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
     x_true_ifft = x_true_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+    x1_ifft = x1_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+    x_tv_ifft = x_tv_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+
     y_ifft = y_ifft/cp.max(cp.abs(y_ifft))
     xaf_ifft = xaf_ifft/cp.max(cp.abs(xaf_ifft))
     x_lasso_ifft = x_lasso_ifft/cp.max(cp.abs(x_lasso_ifft))
     x_true_ifft = x_true_ifft/cp.max(cp.abs(x_true_ifft))
+    x1_ifft = x1_ifft/cp.max(cp.abs(x1_ifft))
+    x_tv_ifft = x_tv_ifft/cp.max(cp.abs(x_tv_ifft))
 
+    x_af = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(xaf_ifft)))
+    x_lasso = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(x_lasso_ifft)))
+    x_true = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(x_true_ifft)))
+    y = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(y_ifft)))
+    x1 = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(x1_ifft)))
+    x_tv = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(x_tv_ifft)))
 
-    plt.figure()
-    plt.plot(20*cp.log10(cp.abs(y_ifft)+1e-30).get(), label='y', linewidth=1)
-    plt.plot(20*cp.log10(cp.abs(x_true_ifft)+1e-30).get(), label='true x', linestyle='dashed', linewidth=1)
-    plt.plot(20*cp.log10(cp.abs(x_lasso_ifft)+1e-30).get(), label='lasso x', linewidth=1)
-    plt.plot(20*cp.log10(cp.abs(xaf_ifft)+1e-30).get(), label='mm x', linewidth=1)
+    def plot_results(y_ifft, x_true_ifft, x_ifft, method):
+        method_label = method
+        if method == "l1":
+            method_label = r"$\ell_1$-norm"
+        if method == "l2":
+            method_label = r"$\ell_2$-norm"
+        plt.figure()
+        plt.plot(20*cp.log10(cp.abs(y_ifft)+1e-30).get(), label='Y', linewidth=1)
+        plt.plot(20*cp.log10(cp.abs(x_true_ifft)+1e-30).get(), label='True', linestyle='dashed', linewidth=1)
+        plt.plot(20*cp.log10(cp.abs(x_ifft)+1e-30).get(), label=method_label, linewidth=1)
+        plt.legend(loc = "lower right")
+        plt.xlabel('Sample index'); plt.ylabel('Magnitude (dB)')
+        plt.ylim([-60, 0])
+        plt.grid(alpha=0.3)
+        plt.savefig(f"../fig/spectrum_recovery/1-d_point_{method}.pdf", dpi=300)
 
-
-    plt.legend(loc = "lower right")
-    plt.xlabel('Sample index'); plt.ylabel('Magnitude (dB)')
-    plt.ylim([-60, 0])
-    plt.grid(alpha=0.3)
-
-    plt.savefig("../fig/spectrum_recovery/spectrum_recovery.png", dpi=300)
+    for i in range(4):
+        if i == 0:
+            plot_results(y_ifft, x_true_ifft, xaf_ifft, "Proposed")
+        elif i == 1:
+            plot_results(y_ifft, x_true_ifft, x_lasso_ifft, "l1")
+        elif i == 2:
+            plot_results(y_ifft, x_true_ifft, x1_ifft, "l2")
+        elif i == 3:
+            plot_results(y_ifft, x_true_ifft, x_tv_ifft, "TV")
 
     def get_range_IRW(target, uprate):
-        max_value = np.max(target)
+        max_value = np.max(np.abs(target))
         half_max = max_value/np.sqrt(2)
         valid = np.abs(target) > half_max
         irw = np.sum(valid)
+        irw = irw*c0/(2*Fs*uprate)
         return irw
 
-    print("degradation:", get_range_IRW(y_ifft,1)/get_range_IRW(x_true_ifft, 1))
+    print("x_af Resolution:", get_range_IRW(xaf_ifft.get(), upsample))
+    print("x_lasso Resolution:", get_range_IRW(x_lasso_ifft.get(), upsample))
+    print("x_true Resolution:", get_range_IRW(x_true_ifft.get(), upsample))
+    print("y Resolution:", get_range_IRW(y_ifft.get(), upsample))
+    print("x1 Resolution:", get_range_IRW(x1_ifft.get(), upsample))
+    print("x_tv Resolution:", get_range_IRW(x_tv_ifft.get(), upsample))
+    print("\r\n")
+
+    print("x_af PSNR:", compute_psnr(x_af, x_true))
+    print("x_lasso PSNR:", compute_psnr(x_lasso, x_true))
+    print("y PSNR:", compute_psnr(y, x_true))
+    print("x1 PSNR:", compute_psnr(x1, x_true))
+    print("x_tv PSNR:", compute_psnr(x_tv, x_true))
+    print("\r\n")
+
+    print("x_af SSIM:", ssim_1d(xaf_ifft.get(), x_true_ifft.get())[0])
+    print("x_lasso SSIM:", ssim_1d(x_lasso_ifft.get(), x_true_ifft.get())[0])
+    print("y SSIM:", ssim_1d(y_ifft.get(), x_true_ifft.get())[0])
+    print("x1 SSIM:", ssim_1d(x1_ifft.get(), x_true_ifft.get())[0])
+    print("x_tv SSIM:", ssim_1d(x_tv_ifft.get(), x_true_ifft.get())[0])
+

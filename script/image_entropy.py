@@ -90,11 +90,11 @@ def compute_psnr(x, x_true):
 def ssim_1d(x, y, win=11, sigma=1.5, L=None, K1=0.01, K2=0.03,
             window="gaussian", trim_edges=True):
     """一维 SSIM。返回 (MSSIM, 逐点 SSIM 曲线)。"""
-    x = np.asarray(x, dtype=float)
-    y = np.asarray(y, dtype=float)
+    x = np.asarray(np.abs(x), dtype=float)
+    y = np.asarray(np.abs(y), dtype=float)
     assert x.shape == y.shape
     if L is None:                      # 动态范围：建议显式传入
-        L = max(x.max() - x.min(), y.max() - y.min())
+        L = max(np.abs(x).max() - np.abs(x).min(), np.abs(y).max() - np.abs(y).min())
     C1, C2 = (K1 * L) ** 2, (K2 * L) ** 2
     if window == "gaussian":
         trunc = ((win - 1) / 2) / sigma          # 支撑恰好 ≈ win

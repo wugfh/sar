@@ -1,5 +1,6 @@
 import cupy as cp
 import matplotlib.pyplot as plt
+import cupyx
 
 
 def first_column_from_row(r):

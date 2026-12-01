@@ -24,6 +24,7 @@ class Fscan(BeamScan):
         self.ttd = 2e-9
         lambda_g=self.lambda_/np.sqrt(1-(self.lambda_/(2*self.a))**2)
         self.d = lambda_g/2 +shift* lambda_g
+        self.ant_N = 48
 
         self.f0 = 35e9
         self.beta = np.deg2rad(45)                  #天线安装角
@@ -67,8 +68,8 @@ class Fscan(BeamScan):
 
         print("compress gain:{}".format(20*cp.log10(compress_gain)))
 
-        self.points_n = 15
-        self.points_r = self.R0+np.array([-40.8,-41,-41.2,-20.8,-21,-21.2,-0.2,0,0.2,10.8,11,11.2,25.8,26,26.2])
+        self.points_n = 3
+        self.points_r = self.R0+np.array([-6*self.c/self.B/2, 0, 8*self.c/self.B/2])
         # self.points_r = self.R0+np.array([-0.2,0,0.2])
         # self.points_r = self.R0 + np.linspace(-50, 35, self.points_n)
         self.points_y = np.sqrt(self.points_r**2-self.H**2)
@@ -124,7 +125,7 @@ class Fscan(BeamScan):
             lambda_g = lambda_now/ cp.sqrt(1-(lambda_now/(2*self.a))**2)
 
             u1 = 2*cp.pi/lambda_now *self.d* cp.sin(doa) - 2*cp.pi/lambda_g*(self.d-lambda_g/2)
-            pr = cp.sin(15*u1/2)/(cp.sin(u1/2)*15)
+            pr = cp.sin(self.ant_N*u1/2)/(cp.sin(u1/2)*self.ant_N)
 
             # pr = 1
             # pr = (f_send>self.f0-self.B/2)*(f_send<self.f0+self.B/2)*pr
