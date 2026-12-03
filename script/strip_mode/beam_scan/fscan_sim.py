@@ -65,26 +65,26 @@ def fscan_simulation():
     eta = eta-fscan_sim.Rc*cp.sin(fscan_sim.theta_c)/fscan_sim.Vr
     forward = eta*fscan_sim.Vr
     down = -fscan_sim.H
-    right = 0
+    right = -20
     
 
     echo = fscan_sim.echogen(snr, forward, down, right)
-    R_real = []
-    R_ideal = []
-    for i in range(fscan_sim.points_n):
-        R_real_item = cp.sqrt((down)**2 + (right-fscan_sim.points_y[i])**2 + (forward - fscan_sim.points_a[i])**2)
-        R_ideal_item = cp.sqrt(fscan_sim.points_r[i]**2 + (forward - fscan_sim.points_a[i])**2)
-        R_real.append(R_real_item)
-        R_ideal.append(R_ideal_item)
-    R_real = cp.array(R_real)
-    R_ideal = cp.array(R_ideal)
-    R_error = R_real - R_ideal
-    R_error = cp.squeeze(R_error)
+    # R_real = []
+    # R_ideal = []
+    # for i in range(fscan_sim.points_n):
+    #     R_real_item = cp.sqrt((down)**2 + (right-fscan_sim.points_y[i])**2 + (forward - fscan_sim.points_a[i])**2)
+    #     R_ideal_item = cp.sqrt(fscan_sim.points_r[i]**2 + (forward - fscan_sim.points_a[i])**2)
+    #     R_real.append(R_real_item)
+    #     R_ideal.append(R_ideal_item)
+    # R_real = cp.array(R_real)
+    # R_ideal = cp.array(R_ideal)
+    # R_error = R_real - R_ideal
+    # R_error = cp.squeeze(R_error)
 
-    print("R_error shape", R_error.shape)
+    # print("R_error shape", R_error.shape)
 
-    if R_error.shape[0]<R_error.shape[1]:
-        R_error = R_error.T
+    # if R_error.shape[0]<R_error.shape[1]:
+    #     R_error = R_error.T
 
     afocus = AutoFocus(fscan_sim.Fs, fscan_sim.Tp, fscan_sim.f0, fscan_sim.PRF, fscan_sim.Vr, fscan_sim.B, fscan_sim.feta_c, fscan_sim.R0, fscan_sim.theta_width)
     # echo = echo[:, fscan_sim.Nr/2-fscan_sim.Nr/8:fscan_sim.Nr/2+fscan_sim.Nr/8]

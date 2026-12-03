@@ -8,6 +8,7 @@ import cv2
 import cupy as cp
 import scipy.io as sio
 from scipy.ndimage import gaussian_filter1d, uniform_filter1d
+from scipy import ndimage as ndi
 
 def compute_image_entropy(image_path: str, bins: int = 256) -> float:
     """
@@ -78,6 +79,17 @@ def compute_enl(image_path, area: tuple = (400, 500, 1850, 2000)):
     enl = (u**2) / (sigma)
     return enl
 
+def coherence(z1, z2, eps=1e-12):
+    """
+    γ = |Σ z1·z2*| / sqrt(Σ|z1|² · Σ|z2|²)   ∈ [0,1]
+    · 自动免疫全局常量相位
+    · 幅度大的点权重自然更大（低 SNR 区自动被压制）
+    """
+    z1 = np.asarray(z1, complex); z2 = np.asarray(z2, complex)
+    num = np.abs(np.vdot(z1, z2))                    # vdot 会共轭第 1 个参数
+    den = np.sqrt(np.vdot(z1, z1).real * np.vdot(z2, z2).real)
+    return float(num / (den + eps))
+
 def compute_psnr(x, x_true):
     x_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x)))
     x_true_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_true)))
@@ -115,24 +127,59 @@ def ssim_1d(x, y, win=11, sigma=1.5, L=None, K1=0.01, K2=0.03,
     return float(smap.mean()), smap
 
 
+def cv_contrast(path, eps=1e-12):
+    """IC = std(|I|) / mean(|I|)"""
+    img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    a = np.asarray(img, dtype=np.uint16)
+    return float(a.std(ddof=0) / (a.mean() + eps))
+# ------------------ 3. IS 梯度锐度 ------------------
+def gradient_sharpness(path, mode='normalized', sigma=0.0, eps=1e-12):
+    """
+    mode: 'normalized' -> E[|∇I|^2] / mean(I)^2
+          'ratio'      -> sqrt(sum|∇I|^2 / sum I^2)
+          'energy'     -> E[|∇I|^2]  (Tenengrad)
+    sigma: 先做的高斯平滑尺度, 建议 0~1, 用于抑制斑点噪声
+    """
+    img = cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+    a = np.asarray(img, dtype=np.uint16)
+
+    if sigma > 0:
+        a = ndi.gaussian_filter(a, sigma, mode='reflect')
+    gx = ndi.sobel(a, axis=1, mode='reflect')
+    gy = ndi.sobel(a, axis=0, mode='reflect')
+    g2 = gx ** 2 + gy ** 2
+    if mode == 'energy':
+        return float(g2.mean())
+    if mode == 'ratio':
+        return float(np.sqrt(g2.sum() / (np.sum(a ** 2) + eps)))
+    return float(g2.mean() / (a.mean() ** 2 + eps))
+
+
 if __name__ == "__main__":
-    path = "F:/sar/doc/Manuscript/first demo of fsar"
-    fscan_file_prefix = "fscan_detail"
-    single_file_prefix = "single_detail"
-    for i in range(4):
-        if i == 0:
-            suffix = "A"
-        elif i == 1:
-            suffix = "B"
-        elif i == 2:
-            suffix = "C"
-        else:
-            suffix = "D"
-        fscan_file = Path(path) / f"{fscan_file_prefix}{suffix}.png"
-        single_file = Path(path) / f"{single_file_prefix}{suffix}.png"
+    path = "F:/sar/doc/Manuscript/signal on fsar/measured"
+    scene = ["100_point", "130_grass", "100_weak", "70_car"]
+    method = ["proposed", "unrecovered", "tv", "l1"]
+    for s in scene:
+        for m in method:
+            tif_path = f"{path}/par_focus_super_rect_{s}_win_{m}.tif"
+            entropy = compute_image_entropy(tif_path)
+            print(f"Scene: {s}, Method: {m}, Entropy: {entropy:.4f}")
+        print("\n")
 
-        fscan_entropy = compute_image_entropy(fscan_file)
-        single_entropy = compute_image_entropy(single_file)
+    print("\r\n")
 
-        print(f"File: {fscan_file.name}, Entropy: {fscan_entropy}")
-        print(f"File: {single_file.name}, Entropy: {single_entropy}")
+    for s in scene:
+        for m in method:
+            tif_path = f"{path}/par_focus_super_rect_{s}_win_{m}.tif"
+            contrast = cv_contrast(tif_path)
+            print(f"Scene: {s}, Method: {m}, Contrast: {contrast:.4f}")
+        print("\n")
+
+    print("\r\n")
+
+    for s in scene:
+        for m in method:
+            tif_path = f"{path}/par_focus_super_rect_{s}_win_{m}.tif"
+            sharpness = gradient_sharpness(tif_path, mode='normalized', sigma=0.0)
+            print(f"Scene: {s}, Method: {m}, Sharpness: {sharpness:.4f}")
+        print("\n")

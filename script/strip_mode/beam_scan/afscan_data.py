@@ -444,8 +444,9 @@ def process(prefix, example_tag):
     mono_resample_flag = False
 
     focus_all = []
+    start = 7000
     for i in range(int(cnt)):
-        image_start = int(13000)
+        image_start = int(start)
         print("processing image part: {}-{}".format(image_start, image_start+process_len))
 
         image_end = np.minimum(image_start + process_len, afscan.sig_all.shape[1])
@@ -529,9 +530,9 @@ def process(prefix, example_tag):
     # gc.collect()
     focus_all = np.concatenate(focus_all, axis=1)
 
-    sio.savemat(f"../../../fig/afscan/{example_tag}_focus_all_130.mat", {"focus_all": focus_all})
+    sio.savemat(f"../../../fig/afscan/{example_tag}_focus_all_{start//100}.mat", {"focus_all": focus_all})
 
-    tif_path = f"../../../fig/afscan/{example_tag}_part_focus_130.tif"
+    tif_path = f"../../../fig/afscan/{example_tag}_part_focus_{start//100}.tif"
     image_abs = np.abs(focus_all)
     image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
     iio.imwrite(tif_path, image_norm)
@@ -542,7 +543,7 @@ def process(prefix, example_tag):
     focus_all = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(focus_all, axes=1), axis=1), axes=1)
     image_abs = np.abs(focus_all)
     image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
-    iio.imwrite(f"../../../fig/afscan/{example_tag}_par_focus_super_kaiser_130.tif", image_norm)
+    iio.imwrite(f"../../../fig/afscan/{example_tag}_par_focus_super_kaiser_{start//100}.tif", image_norm)
 
 
     # dot_estimate = DotEstimator(10, afscan.c, afscan.Vr, afscan.PRF, afscan.Fr, "../../../fig/afscan/")
@@ -551,7 +552,7 @@ def process(prefix, example_tag):
 if __name__ == "__main__":
     cp.cuda.Device(0).use()
     prefix = "F:/sar/data/2024_4_fs_data/"
-    for i in range(2,3):
+    for i in range(6,7):
         example_tag = f'example_10_part{i}'
         p = Process(target=process, args=(prefix, example_tag))
         p.start()

@@ -74,6 +74,7 @@ class Fscan(BeamScan):
         # self.points_r = self.R0 + np.linspace(-50, 35, self.points_n)
         self.points_y = np.sqrt(self.points_r**2-self.H**2)
         self.points_a = np.zeros(self.points_n)
+        self.point_amplitude = np.array([0.5, 1, 0.5])
         # self.points_a = np.linspace(-250, 250, self.points_n)
     def set_Vr(self, Vr):
         self.Vr = Vr
@@ -134,7 +135,7 @@ class Fscan(BeamScan):
             # signal_r = Wr*cp.exp(1j*cp.pi*self.Kr*(mat_tau-2*R_eta/self.c)**2)*pr*pr
             phase_r = cp.exp(1j*cp.pi*self.Kr*(tau-2*R_eta/self.c)**2)
             ## 发送机到点目标
-            signal_t = Wr*phase_r
+            signal_t = Wr*phase_r*self.point_amplitude[i]
             ## 点目标到接收机
             signal_r = signal_t
             signal_r = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(signal_r, axes=1), axis=1), axes=1)
