@@ -16,7 +16,7 @@ plt.rcParams['font.size'] = 14
 plt.rcParams['font.weight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 18
 warnings.filterwarnings('ignore')
-cp.cuda.Device(3).use()
+cp.cuda.Device(0).use()
 
 
 def solve_c_based_cg_approximate(Y, P, h, lam, eps=1e-8,
@@ -25,10 +25,7 @@ def solve_c_based_cg_approximate(Y, P, h, lam, eps=1e-8,
     dtype = Y.dtype
     h_pad = cp.zeros((h.shape[0], N), dtype=dtype)
     h_len = min(h.shape[1], N)
-    if h_len % 2 == 0:
-        h_pad[:, N//2 - h_len//2:N//2 + h_len//2] = cp.asarray(h[:, :h_len]) 
-    else:
-        h_pad[:, N//2 - h_len//2:N//2 + h_len//2 + 1] = cp.asarray(h[:, :h_len])  
+    h_pad[:, :h_len] = cp.asarray(h[:, :h_len])
 
     H_f = cp.fft.fft(h_pad, axis=1)            # C 的特征值
     H = cp.abs(H_f) ** 2              # C^H·C 的特征值 = |H(ω)|²
@@ -87,70 +84,59 @@ def solve_c_based_cg_approximate(Y, P, h, lam, eps=1e-8,
             print(f"PCG reached max iterations ({max_iter}) with residual norm²={r_norm_sq:.2e}")
     return X
 
-def solve_c_based_cg(Y, P, h, lam, eps=1e-8,
-                     max_iter=30000, tol=1e-6, warm_start=None,
-                     use_hankel=True, K_filter=None):
-    """
-    use_hankel=True  惩罚 = Σ_k λ_k ‖H(X) v_k‖² , H 为 (N-K+1)×K 矩形 Hankel   ← 精确
-    use_hankel=False 惩罚 = Σ_k λ_k ‖X ⊛_N v_k‖²  (原实现，版本 B)
-    K_filter: v_k 的真实长度；h 若已是长度 N 的合并滤波器，请显式给出原始 K
-    """
+def solve_c_based_cg(Y, P, h, lam, eps=1e-8, max_iter=30000, tol=1e-6,
+                     warm_start=None, use_hankel=True, K_filter=None):
     N     = len(P)
     dtype = Y.dtype
     nf    = int(h.shape[0])
-    K     = int(h.shape[1]) if K_filter is None else int(K_filter)
-    K     = min(K, N)
-    L     = N - K + 1                       # 矩形 Hankel 的行数
-    # ---- 滤波器功率谱/谱（对齐到 offset 0，不要居中，见"注意点"）----
+    K     = min(int(h.shape[1]) if K_filter is None else int(K_filter), N)
+    L     = N - K + 1                       # 有效段长 = Hankel 行数
+    # ---------- 预计算（只做一次） ----------
     h_pad = cp.zeros((nf, N), dtype=dtype)
-    h_pad[:, :K] = cp.asarray(h[:, :K])
-    H_f = cp.fft.fft(h_pad, axis=1)         # ĥ_k
-    H2  = H_f.real**2 + H_f.imag**2         # |ĥ_k|²
-    lam_c = cp.asarray(lam).reshape(-1)
-    if lam_c.size != nf:
-        lam_c = cp.broadcast_to(lam_c, (nf,))
-    P_sq = P ** 2
-    mu   = float(cp.mean(P_sq))
-    inv_M_denom = 1.0 / (mu + eps + L/N*cp.sum(lam_c[:, None] * H2, axis=0))
-    # ---- 矩阵向量乘 ----
+    h_pad[:, :K] = (cp.asarray(h[:, :K]))
+    H_f    = cp.fft.fft(h_pad, axis=1)      # ĥ_k
+    conjHf = cp.conj(H_f)
+    H2     = H_f.real**2 + H_f.imag**2      # |ĥ_k|²
+    lam_c  = cp.asarray(lam, dtype=cp.float64).reshape(-1)
+    lam_c  = cp.broadcast_to(lam_c, (nf,)).astype(dtype)
+    Ssym   = cp.sum(lam_c[:, None] * H2, axis=0)          # 合并符号 Σλ|ĥ|²
+    P_sq  = P ** 2
+    mu    = float(cp.mean(P_sq))
+    scale = (L / N) if use_hankel else 1.0                # Chan 最优循环
+    inv_M_denom = 1.0 / (mu + scale * Ssym + eps)
+    buf = cp.empty((nf, N), dtype=dtype)                  # 复用缓冲
     def matvec(v):
-        out = P_sq * v
-        w_f = cp.fft.fft(v)                                     # (N,)
-        # ① 循环部分 Σ λ_k C_k^H C_k  —— 合并成一个卷积器
-        out = out + cp.sum(lam_c[:, None] * cp.fft.ifft(H2 * w_f, axis=1), axis=0)
-        # ② 精确扣掉卷绕段 Σ λ_k C_k^H Q^T Q C_k  —— 只有 K-1 点参与
-        if use_hankel and L < N:
-            c = cp.fft.ifft(cp.conj(H_f) * w_f, axis=1)          # (nf,N) = C_k v
-            Z = cp.zeros_like(c)
-            Z[:, L:] = lam_c[:, None] * c[:, L:]                 # Q^T Q，加权
-            out = out - cp.fft.ifft(cp.sum(H_f * cp.fft.fft(Z, axis=1), axis=0))
-        out = out + eps * v
-        return out
+        w_f = cp.fft.fft(v)                               # ① 1 × FFT_N
+        if use_hankel:
+            cp.multiply(conjHf, w_f, out=buf)             #    p = conj(ĥ)·x̂
+            c = cp.fft.ifft(buf, axis=1)                  # ② nf × FFT_N
+            c[:, L:] = 0.0                                #    S^T S（原地，零分配）
+            c *= lam_c[:, None]
+            Cf = cp.fft.fft(c, axis=1)                    # ③ nf × FFT_N
+            Cf *= H_f                                     #    原地
+            y = cp.fft.ifft(Cf.sum(axis=0))               # ④ 1 × FFT_N
+        else:
+            y = cp.fft.ifft(Ssym * w_f)                   #    2 × FFT_N 搞定
+        y += P_sq * v
+        y += eps * v
+        return y
     def precond(v):
-        return cp.fft.ifft(inv_M_denom * cp.fft.fft(v))          # 不变
+        return cp.fft.ifft(inv_M_denom * cp.fft.fft(v))
     b = P * Y
     X = warm_start.astype(dtype).copy() if warm_start is not None else cp.zeros(N, dtype=dtype)
-    r  = b - matvec(X)
-    z  = precond(r)
-    p  = z.copy()
+    r = b - matvec(X); z = precond(r); p = z.copy()
     rz_old = cp.real(cp.vdot(r, z))
-    b_norm_sq = cp.real(cp.vdot(b, b))
-    tol_sq = max(tol ** 2 * b_norm_sq, 1e-30)
-    for iteration in range(max_iter):
+    tol_sq = max(tol**2 * cp.real(cp.vdot(b, b)), 1e-30)
+    for it in range(max_iter):
         Ap  = matvec(p)
         pAp = cp.real(cp.vdot(p, Ap))
-        if pAp <= 1e-30:
-            break
+        if pAp <= 1e-30: break
         alpha = rz_old / pAp
-        X += alpha * p
-        r -= alpha * Ap
-        r_norm_sq = cp.real(cp.vdot(r, r))
-        if r_norm_sq < tol_sq:
-            break
+        X += alpha * p; r -= alpha * Ap
+        if cp.real(cp.vdot(r, r)) < tol_sq: break
         z = precond(r)
         rz_new = cp.real(cp.vdot(r, z))
-        beta = rz_new / rz_old
-        p = z + beta * p
+        p = z + (rz_new / rz_old) * p
         rz_old = rz_new
     return X
 
@@ -227,7 +213,7 @@ def solve_c_based_cg_batch(Y, P, h, lam, eps=1e-8,
 def build_annihilating_filter_batch(signals, M):
 
     B, N = signals.shape
-    H_rows = N - M
+    H_rows = N - M + 1
 
     idx = cp.arange(H_rows)[:, None] + cp.arange(M + 1)[None, :]   # (N-M, M+1)
     H_mat = signals[:, idx]
@@ -257,7 +243,7 @@ def build_annihilating_filter(signal, M, thresh, filter_cnt = None, return_raw =
     # signal_pad = cp.zeros(N+M, dtype=complex)
     # off = (N + M) // 2 - N // 2
     # signal_pad[off:off + N] = signal
-    H_rows = N-M+1
+    H_rows = N-M
     # ---------- 向量化 Hankel：
     idx = cp.arange(H_rows)[:, None] + cp.arange(M + 1)[None, :]   # (H_rows, M+1)
     # idx = (idx-M)*(idx>=M)+idx*(idx<M)  # 防止索引越界
@@ -415,7 +401,7 @@ if __name__ == "__main__":
 
     match_chirp = False
     real_data = True
-    approximate = False
+    approximate = True
 
     for k in range(n_pts):
         if match_chirp:
@@ -544,7 +530,10 @@ if __name__ == "__main__":
     lam1 = cp.arange(0, filter_cnt)
     lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
 
-    lam_all = 1e-7
+    if approximate:
+        lam_all = 1e-1
+    else:
+        lam_all = 1e-7
     F_now = None
     xt = y
     x_pre = None
@@ -553,13 +542,41 @@ if __name__ == "__main__":
     psnr_list.append(compute_psnr(y, x_true).get())
     # F.append(direct_object(y, y, Puse, lam_all, order, sigma1).get())
     # F.append(F_pre.get())
+    time_list_svd = []
+    time_list_pcg = []
+    time_list_fastpcg = []
+    x_fastpcg = None
     while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
         x_pre = xt
+        start = time.time()
         hy, _ = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt)
+        end = time.time()
+        # print("Time taken for SVD: {:.2f} seconds".format(end - start))
+        time_list_svd.append(end - start)
         if approximate:
-            x_af = solve_c_based_cg_approximate(y, Puse, hy, lam=lam_all*lam1, eps=0, tol=1e-8, warm_start=xt)
+            start = time.time()
+            h_pad = cp.zeros((hy.shape[0], Nr), dtype=cp.complex128)
+            h_len = min(hy.shape[1], Nr)
+            h_pad[:, :h_len] = cp.asarray(hy[:, :h_len])
+            hy_fft = cp.fft.fft(h_pad, axis=1)
+            hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
+
+            hy_fft = cp.sqrt(hy_fft)
+            hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
+            hy_relax = cp.fft.ifft(hy_fft)
+
+            x_af = solve_c_based_cg_approximate(y, Puse, hy_relax[None, :], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
+            end = time.time()
+            # print("Time taken for fast PCG: {:.2f} seconds".format(end - start))
+            time_list_fastpcg.append(end - start)
+            x_fastpcg = x_af
+
         else:
+            start = time.time()
             x_af = solve_c_based_cg(y, Puse, hy, lam=lam_all*lam1, eps=0, tol=1e-8, warm_start=xt)
+            end = time.time()
+            print("Time taken for PCG: {:.2f} seconds".format(end - start))
+        time_list_pcg.append(end - start)
         psnr = compute_psnr(x_af*W, x_true)
         psnr_list.append(psnr.get())
         # F_now = direct_object(y, x_af, Puse, lam_all, order, sigma1)
@@ -568,6 +585,25 @@ if __name__ == "__main__":
         # print("F_pre: {:.6e}, F_now: {:.6e}, relative change: {:.6e}".format(F_pre, F_now, (F_now - F_pre)/F_pre))
         xt = x_af
         print("residual:", cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)))
+
+
+    # plt.figure()
+    # plt.plot(np.array(time_list_svd), label='SVD')
+    # if approximate:
+    #     plt.plot(np.array(time_list_fastpcg), label='Relaxed PCG')
+    # else:
+    #     plt.plot(np.array(time_list_pcg), label='PCG')
+    
+    # plt.xlabel('Iteration'); plt.ylabel('Time (s)')
+    # plt.minorticks_on()
+    # plt.tick_params(which='both', direction='in', top=True, right=True)
+    # plt.legend(loc = "center right")
+    # plt.grid(alpha=0.3)
+    # if approximate:
+    #     plt.savefig("../fig/spectrum_recovery/time_iter_approximate.pdf", dpi=300)
+    # else:
+    #     plt.savefig("../fig/spectrum_recovery/time_iter.pdf", dpi=300)
+
 
     plt.figure()
     plt.plot(np.array(psnr_list))
@@ -590,7 +626,7 @@ if __name__ == "__main__":
     print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
     start_lasso = time.time()
     if real_data:
-        lam = 1
+        lam = 1e-1
     else:
         lam = 1e2
     y_ifft = cp.fft.ifft(y)
@@ -604,7 +640,7 @@ if __name__ == "__main__":
 
     start_lasso = time.time()
     if real_data:
-        lam = 1e1
+        lam = 1e-1
     else:
         lam = 1e2
     y_ifft = cp.fft.ifft(y)
@@ -815,16 +851,17 @@ if __name__ == "__main__":
     plt.tight_layout()
     plt.savefig("../fig/spectrum_recovery/spectrum_recovery_ifft.png", dpi=300)
 
-    max_pos = cp.argmax(cp.abs(x_true_ifft)) 
-    print("max_pos:{}".format(max_pos))
-    # max_pos = 25000
-    obsersed_len = 1000
-    y_ifft = y_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
-    xaf_ifft = xaf_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
-    x_lasso_ifft = x_lasso_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
-    x_true_ifft = x_true_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
-    x1_ifft = x1_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
-    x_tv_ifft = x_tv_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+    if real_data == False:
+        max_pos = cp.argmax(cp.abs(x_true_ifft)) 
+        print("max_pos:{}".format(max_pos))
+        # max_pos = 25000
+        obsersed_len = 1000
+        y_ifft = y_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+        xaf_ifft = xaf_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+        x_lasso_ifft = x_lasso_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+        x_true_ifft = x_true_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+        x1_ifft = x1_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
+        x_tv_ifft = x_tv_ifft[max_pos-obsersed_len//2:max_pos+obsersed_len//2]
 
     y_ifft = y_ifft/cp.max(cp.abs(y_ifft))
     xaf_ifft = xaf_ifft/cp.max(cp.abs(xaf_ifft))
@@ -856,15 +893,16 @@ if __name__ == "__main__":
         plt.grid(alpha=0.3)
         plt.savefig(f"../fig/spectrum_recovery/1-d_point_{method}.pdf", dpi=300)
 
-    for i in range(4):
-        if i == 0:
-            plot_results(y_ifft, x_true_ifft, xaf_ifft, "Proposed")
-        elif i == 1:
-            plot_results(y_ifft, x_true_ifft, x_lasso_ifft, "l1")
-        elif i == 2:
-            plot_results(y_ifft, x_true_ifft, x1_ifft, "l2")
-        elif i == 3:
-            plot_results(y_ifft, x_true_ifft, x_tv_ifft, "TV")
+    if real_data == False:
+        for i in range(4):
+            if i == 0:
+                plot_results(y_ifft, x_true_ifft, xaf_ifft, "Proposed")
+            elif i == 1:
+                plot_results(y_ifft, x_true_ifft, x_lasso_ifft, "l1")
+            elif i == 2:
+                plot_results(y_ifft, x_true_ifft, x1_ifft, "l2")
+            elif i == 3:
+                plot_results(y_ifft, x_true_ifft, x_tv_ifft, "TV")
 
     def get_range_IRW(target, uprate):
         max_value = np.max(np.abs(target))
