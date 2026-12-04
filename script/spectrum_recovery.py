@@ -16,12 +16,85 @@ plt.rcParams['font.size'] = 14
 plt.rcParams['font.weight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 18
 warnings.filterwarnings('ignore')
-cp.cuda.Device(0).use()
+cp.cuda.Device(3).use()
 
+
+def solve_c_based_cg_approximate(Y, P, h, lam, eps=1e-8,
+                     max_iter=30000, tol=1e-6, warm_start=None):
+    N = len(P)
+    dtype = Y.dtype
+    h_pad = cp.zeros((h.shape[0], N), dtype=dtype)
+    h_len = min(h.shape[1], N)
+    if h_len % 2 == 0:
+        h_pad[:, N//2 - h_len//2:N//2 + h_len//2] = cp.asarray(h[:, :h_len]) 
+    else:
+        h_pad[:, N//2 - h_len//2:N//2 + h_len//2 + 1] = cp.asarray(h[:, :h_len])  
+
+    H_f = cp.fft.fft(h_pad, axis=1)            # C 的特征值
+    H = cp.abs(H_f) ** 2              # C^H·C 的特征值 = |H(ω)|²
+    P_sq = P ** 2
+    mu = float(cp.mean(P_sq))          # T. Chan 最优参数
+
+    temp = lam[0]*H[0, :]
+    for i in range(1, h.shape[0]):
+        temp += lam[i] * H[i, :]
+    inv_M_denom = 1.0 / (mu + eps + temp)   # 用于 M_circ^{-1}
+    # ---- 矩阵向量乘 A @ v (O(N log N)) ----
+    def matvec(v):
+        out = P_sq * v
+        w_f = cp.fft.fft(v)  
+        u = cp.fft.ifft(H * w_f, axis=1)  # (h.shape[0], N)   
+        u = cp.sum(lam[:, None] * u, axis=0)  # (N,)       
+        out += u
+        out += eps * v        
+        return out
+    # ---- 预条件子 M⁻¹ @ v ----
+    def precond(v):
+        v_f = cp.fft.fft(v)
+        return cp.fft.ifft(inv_M_denom * v_f)           # (M,N)
+    # ---- 右端项 b = P ⊙ Y ----
+    b = P * Y
+    # ---- 初值 (热启动或零) ----
+    if warm_start is not None:
+        X = warm_start.astype(dtype).copy()
+    else:
+        X = cp.zeros(N, dtype=dtype)
+    # ---- 预条件共轭梯度 (PCG) ----
+    r = b - matvec(X)
+    z = precond(r)
+    p = z.copy()
+    rz_old = cp.real(cp.vdot(r, z))
+    b_norm_sq = cp.real(cp.vdot(b, b))
+    tol_sq = max(tol ** 2 * b_norm_sq, 1e-30)
+    for iteration in range(max_iter):
+        Ap = matvec(p)
+        pAp = cp.real(cp.vdot(p, Ap))
+        if pAp <= 1e-30:          # 数值保护
+            break
+        alpha = rz_old / pAp
+        X += alpha * p
+        r -= alpha * Ap
+        r_norm_sq = cp.real(cp.vdot(r, r))
+        if r_norm_sq < tol_sq:
+            # print(f"PCG converged in {iteration+1} iterations (residual norm²={r_norm_sq:.2e})")
+            break
+        z = precond(r)
+        rz_new = cp.real(cp.vdot(r, z))
+        beta = rz_new / rz_old
+        p = z + beta * p
+        rz_old = rz_new
+        if iteration == max_iter - 1:
+            print(f"PCG reached max iterations ({max_iter}) with residual norm²={r_norm_sq:.2e}")
+    return X
 
 def solve_c_based_cg(Y, P, h, lam, eps=1e-8,
                      max_iter=30000, tol=1e-6, warm_start=None,
                      use_hankel=True, K_filter=None):
+    """
+    use_hankel=True  惩罚 = Σ_k λ_k ‖H(X) v_k‖² , H 为 (N-K+1)×K 矩形 Hankel   ← 精确
+    use_hankel=False 惩罚 = Σ_k λ_k ‖X ⊛_N v_k‖²  (原实现，版本 B)
+    K_filter: v_k 的真实长度；h 若已是长度 N 的合并滤波器，请显式给出原始 K
+    """
     N     = len(P)
     dtype = Y.dtype
     nf    = int(h.shape[0])
@@ -81,59 +154,73 @@ def solve_c_based_cg(Y, P, h, lam, eps=1e-8,
         rz_old = rz_new
     return X
 
-def solve_c_based_cg(Y, P, h, lam, eps=1e-8, max_iter=30000, tol=1e-6,
-                     warm_start=None, use_hankel=True, K_filter=None):
-    N     = len(P)
+def solve_c_based_cg_batch(Y, P, h, lam, eps=1e-8,
+                           max_iter=30000, tol=1e-6, warm_start=None):
+    """
+    Y:   (B, N) 批量频谱
+    P:   (N,)   窗函数
+    h:   (B, K, L) 逐行零化滤波器（build_annihilating_filter_batch_* 的返回）
+    lam: 标量 / (K,) / (B, K) 各滤波器权重
+    """
+    B, N = Y.shape
     dtype = Y.dtype
-    nf    = int(h.shape[0])
-    K     = min(int(h.shape[1]) if K_filter is None else int(K_filter), N)
-    L     = N - K + 1                       # 有效段长 = Hankel 行数
-    # ---------- 预计算（只做一次） ----------
-    h_pad = cp.zeros((nf, N), dtype=dtype)
-    h_pad[:, :K] = cp.asarray(h[:, :K])
-    H_f    = cp.fft.fft(h_pad, axis=1)      # ĥ_k
-    conjHf = cp.conj(H_f)
-    H2     = H_f.real**2 + H_f.imag**2      # |ĥ_k|²
-    lam_c  = cp.asarray(lam, dtype=cp.float64).reshape(-1)
-    lam_c  = cp.broadcast_to(lam_c, (nf,)).astype(dtype)
-    Ssym   = cp.sum(lam_c[:, None] * H2, axis=0)          # 合并符号 Σλ|ĥ|²
-    P_sq  = P ** 2
-    mu    = float(cp.mean(P_sq))
-    scale = (L / N) if use_hankel else 1.0                # Chan 最优循环
-    inv_M_denom = 1.0 / (mu + scale * Ssym + eps)
-    buf = cp.empty((nf, N), dtype=dtype)                  # 复用缓冲
+    K = h.shape[1]
+    L = min(h.shape[2], N)
+
+    h_pad = cp.zeros((B, K, N), dtype=dtype)              # 居中补零
+    s0 = N // 2 - L // 2
+    h_pad[:, :, s0:s0 + L] = h[:, :, :L]
+    H = cp.abs(cp.fft.fft(h_pad, axis=-1)) ** 2           # |H(ω)|² : (B,K,N)
+
+    lam = cp.asarray(lam)
+    if lam.ndim == 0:
+        lam = lam * cp.ones((1, 1), dtype=lam.dtype)
+    elif lam.ndim == 1:
+        lam = lam.reshape(1, K)
+    lam = cp.broadcast_to(lam, (B, K))
+
+    P_sq = P ** 2
+    mu = float(cp.mean(P_sq))                             # T. Chan 最优参数
+    inv_M_denom = 1.0 / (mu + eps + cp.sum(lam[:, :, None] * H, axis=1))   # (B,N)
+
     def matvec(v):
-        w_f = cp.fft.fft(v)                               # ① 1 × FFT_N
-        if use_hankel:
-            cp.multiply(conjHf, w_f, out=buf)             #    p = conj(ĥ)·x̂
-            c = cp.fft.ifft(buf, axis=1)                  # ② nf × FFT_N
-            c[:, L:] = 0.0                                #    S^T S（原地，零分配）
-            c *= lam_c[:, None]
-            Cf = cp.fft.fft(c, axis=1)                    # ③ nf × FFT_N
-            Cf *= H_f                                     #    原地
-            y = cp.fft.ifft(Cf.sum(axis=0))               # ④ 1 × FFT_N
-        else:
-            y = cp.fft.ifft(Ssym * w_f)                   #    2 × FFT_N 搞定
-        y += P_sq * v
-        y += eps * v
-        return y
+        out = P_sq * v
+        w_f = cp.fft.fft(v, axis=-1)                      # (B,N)
+        u = cp.fft.ifft(H * w_f[:, None, :], axis=-1)     # (B,K,N)
+        out += cp.sum(lam[:, :, None] * u, axis=1)
+        out += eps * v
+        return out
+
     def precond(v):
-        return cp.fft.ifft(inv_M_denom * cp.fft.fft(v))
+        return cp.fft.ifft(inv_M_denom * cp.fft.fft(v, axis=-1), axis=-1)
+
     b = P * Y
-    X = warm_start.astype(dtype).copy() if warm_start is not None else cp.zeros(N, dtype=dtype)
-    r = b - matvec(X); z = precond(r); p = z.copy()
-    rz_old = cp.real(cp.vdot(r, z))
-    tol_sq = max(tol**2 * cp.real(cp.vdot(b, b)), 1e-30)
-    for it in range(max_iter):
-        Ap  = matvec(p)
-        pAp = cp.real(cp.vdot(p, Ap))
-        if pAp <= 1e-30: break
-        alpha = rz_old / pAp
-        X += alpha * p; r -= alpha * Ap
-        if cp.real(cp.vdot(r, r)) < tol_sq: break
+    X = (warm_start.astype(dtype).copy() if warm_start is not None
+         else cp.zeros((B, N), dtype=dtype))
+    r = b - matvec(X)
+    z = precond(r)
+    p = z.copy()
+    rz_old = cp.real(cp.sum(cp.conj(r) * z, axis=1))
+    b_norm_sq = cp.real(cp.sum(cp.conj(b) * b, axis=1))
+    tol_sq = cp.maximum(tol ** 2 * b_norm_sq, 1e-30)
+    active = cp.ones(B, dtype=bool)
+    for iteration in range(max_iter):
+        if not cp.any(active):
+            break
+        Ap = matvec(p)
+        pAp = cp.real(cp.sum(cp.conj(p) * Ap, axis=1))
+        safe = active & (pAp > 1e-30)
+        alpha = cp.where(safe, rz_old / cp.maximum(pAp, 1e-30), 0.0)
+        X += alpha[:, None] * p
+        r -= alpha[:, None] * Ap
+        r_norm_sq = cp.real(cp.sum(cp.conj(r) * r, axis=1))
+        active &= (r_norm_sq >= tol_sq)
+        if not cp.any(active):
+            break
         z = precond(r)
-        rz_new = cp.real(cp.vdot(r, z))
-        p = z + (rz_new / rz_old) * p
+        rz_new = cp.real(cp.sum(cp.conj(r) * z, axis=1))
+        beta = cp.where(active, rz_new / cp.maximum(rz_old, 1e-30), 0.0)
+        p = z + beta[:, None] * p
         rz_old = rz_new
     return X
 
@@ -328,6 +415,7 @@ if __name__ == "__main__":
 
     match_chirp = False
     real_data = True
+    approximate = False
 
     for k in range(n_pts):
         if match_chirp:
@@ -341,7 +429,7 @@ if __name__ == "__main__":
         x_true = x_sparse
 
     if real_data:
-        data_path = "F:\\sar\\fig\\afscan\\focus_all_100_single.mat"
+        data_path = "../fig/afscan/focus_all_100_single.mat"
         data = sio.loadmat(data_path)["focus_all"]
         data = cp.array(data)
         data = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(data, axes=1), axis=1), axes=1)
@@ -351,7 +439,7 @@ if __name__ == "__main__":
     x_true = x_true * W
     x_clean = x_true
 
-    SNR_dB = 60 if real_data else 25
+    SNR_dB = 40 if real_data else 25
 
     y_clean_f = P2 * x_true
     x_clean_f = x_clean.copy()
@@ -468,7 +556,10 @@ if __name__ == "__main__":
     while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
         x_pre = xt
         hy, _ = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt)
-        x_af = solve_c_based_cg(y, Puse, hy, lam=lam_all*lam1, eps=0, tol=1e-8, warm_start=xt)
+        if approximate:
+            x_af = solve_c_based_cg_approximate(y, Puse, hy, lam=lam_all*lam1, eps=0, tol=1e-8, warm_start=xt)
+        else:
+            x_af = solve_c_based_cg(y, Puse, hy, lam=lam_all*lam1, eps=0, tol=1e-8, warm_start=xt)
         psnr = compute_psnr(x_af*W, x_true)
         psnr_list.append(psnr.get())
         # F_now = direct_object(y, x_af, Puse, lam_all, order, sigma1)
