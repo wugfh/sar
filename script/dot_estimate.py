@@ -256,43 +256,7 @@ class DotEstimator:
         pslr = self.get_pslr(fscan_atarget)
         return pslr
 
-    def time_frequency_estimate(self, data):
-        # reverse the input data
-        sig = data.squeeze()
-
-        nperseg = min(256, sig.size)
-        noverlap = nperseg // 2
-
-        f, t, Zxx = signal.stft(
-            sig,
-            fs=self.Fs,
-            window='hann',
-            nperseg=nperseg,
-            noverlap=noverlap,
-            return_onesided=False
-        )
-
-        f = np.fft.fftshift(f)
-        f = np.flip(f)
-        Zxx = np.fft.fftshift(Zxx, axes=0)
-        Zxx = Zxx/np.max(np.abs(Zxx))
-
-        spec_db = 20 * np.log10(np.abs(Zxx) + 1e-12) # Normalize to 0 dB
-        plt.figure(figsize=(8, 4))
-        plt.pcolormesh(t*1e6, f/1e9, spec_db, shading='gouraud', cmap='jet', vmin=-60, vmax=0)
-        plt.xlabel('time (us)', fontsize=18, fontweight='bold')
-        plt.ylabel('frequency (GHz)', fontsize=18, fontweight='bold')
-        cb = plt.colorbar(label='amplitude (dB)')
-        cb.set_label('amplitude (dB)', fontsize=18, fontweight='bold')
-
-
-        ax = plt.gca()
-        for label in ax.get_xticklabels() + ax.get_yticklabels() + cb.ax.get_yticklabels():
-            label.set_fontweight('bold')
-            label.set_fontsize(14)
-        plt.tight_layout()
-        plt.savefig(self.path + "stft.pdf", dpi=1000)
-
+    
     def get_look_angle(self, pos, Nr):
         Rp = pos*self.c/(2*self.Fs)+self.Rc-Nr*self.c/(4*self.Fs)
         angle = np.arccos(self.H/Rp)
@@ -420,72 +384,5 @@ if __name__ == "__main__":
     # # sio.savemat("../fig/afscan/fscan_dot_estimate.mat", {"range_res": res, "look_angle": look_angle})
 
     # # single_estimator.dot_estimate(single[9300:9600, 4900:5100], (int(1/(single_vr/PRF)), int(3/(c/(2*fs)))), 16)
-    # fscan_bench = np.abs(fscan[200:300, 2259:2330]).mean()
-    # recovery_bench = np.abs(recovery[200:300, 2259:2330]).mean()
 
-    # # print("shape of fscan: ", fscan.shape)
-    # # print("shape of recovery: ", recovery.shape)
-    # fscan_power_mean = np.percentile(np.abs(fscan), 75, axis=0)
-    # recovery_power_mean = np.percentile(np.abs(recovery), 75, axis=0)
-    # print("shape of fscan power mean: ", fscan_power_mean.shape)
-    # fscan_snr = 20*np.log10(fscan_power_mean/fscan_bench)
-    # recovery_snr = 20*np.log10(recovery_power_mean/recovery_bench)
-
-    data = sio.loadmat("../fig/afscan/example_10_part6_focus.mat")
     
-
-
-    # H = 2922
-    # phi = np.rad2deg(61.83)
-    # Rc = 6371
-    # range_swath = (np.arange(fscan.shape[1])-fscan.shape[1]//2) * c / (2 * fs) + Rc
-    # doa = np.arccos(H/range_swath)
-    # ground_swath = H*np.tan(doa)
-    # ground_swath = ground_swath - ground_swath[0]
-
-    # ksize = 50/(ground_swath[1] - ground_swath[0])
-    # fscan_snr = np.convolve(fscan_snr, np.ones(int(ksize))/int(ksize), mode='same')
-    # recovery_snr = np.convolve(recovery_snr, np.ones(int(ksize))/int(ksize), mode='same')
-
-    # th = np.arange(3, 12, 1)
-    # fscan_swath_list = []
-    # recovery_swath_list = []
-    
-    # for th in range(3, 12):
-    #     fscan_thresh = fscan_snr > th
-    #     recovery_thresh = recovery_snr > th
-    #     fscan_left = 0
-    #     fscan_right = 0
-    #     recovery_left = 0
-    #     recovery_right = 0
-    #     for i in range(len(fscan_thresh)-1):
-    #         if fscan_left == 0 and fscan_thresh[i] == True:
-    #             fscan_left = i
-    #         if recovery_left == 0 and recovery_thresh[i] == True:
-    #             recovery_left = i
-    #     for i in range(len(fscan_thresh)-1, 0, -1):
-    #         if fscan_right == 0 and fscan_thresh[i] == True:
-    #             fscan_right = i
-    #         if recovery_right == 0 and recovery_thresh[i] == True:
-    #             recovery_right = i
-    #     fscan_swath = ground_swath[fscan_right] - ground_swath[fscan_left]
-    #     recovery_swath = ground_swath[recovery_right] - ground_swath[recovery_left]
-    #     fscan_swath_list.append(fscan_swath)
-    #     recovery_swath_list.append(recovery_swath)
-    # print("max SNR: fscan: {} dB, recovery: {} dB".format(np.max(fscan_snr), np.max(recovery_snr)))
-
-    # plt.figure()
-    # plt.plot(ground_swath, fscan_snr, label="FSAR", linewidth=2)
-    # plt.plot(ground_swath, recovery_snr, label="Recovery", linewidth=2)
-    # plt.axhline(y=4, color='k', linestyle='--', label="4 dB SNR threshold")
-    # plt.xlabel("Ground (m)", fontsize=18, fontweight='bold')
-    # plt.ylabel("SNR (dB)", fontsize=18, fontweight='bold')
-    # plt.legend(fontsize=14)
-    # plt.grid()
-    # ax = plt.gca()
-    # for label in ax.get_xticklabels() + ax.get_yticklabels():
-    #     label.set_fontweight('bold')
-    #     label.set_fontsize(14)
-    # plt.savefig("../fig/afscan/snr_recovery.pdf", dpi=300)
-
-

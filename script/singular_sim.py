@@ -22,7 +22,18 @@ Tp  = 10e-7
 Kr  = B/Tp
 f0  = 35e9
 
-Nr   = 3000
+# ==============================================================
+# 1. 数据
+# ==============================================================
+data_path = "F:\\sar\\fig\\afscan\\focus_all_100_single.mat"
+data   = cp.array(sio.loadmat(data_path)["focus_all"])
+data   = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(data, axes=1), axis=1), axes=1)
+x_true = data[data.shape[0]//2, :]
+Nr = x_true.shape[0]
+df = Fs/Nr
+freq = f0 + (cp.arange(Nr) - Nr//2)*df
+
+Nr = x_true.shape[0]
 Tr   = Nr/Fs
 df   = Fs/Nr
 freq = f0 + (cp.arange(Nr) - Nr//2)*df
@@ -39,13 +50,7 @@ REFINE       = True      # 二分法数值修正窗参数
 PLOT_ANT_REF = False     # True: 每张图上浅浅地叠加天线方向图作参考
 BW_UNIT      = df        # 若要与旧图完全一致(疑似 bug)，改为 Fs/N_up
 
-# ==============================================================
-# 1. 数据
-# ==============================================================
-data_path = "F:\\sar\\fig\\afscan\\focus_all_100_single.mat"
-data   = cp.array(sio.loadmat(data_path)["focus_all"])
-data   = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(data, axes=1), axis=1), axes=1)
-x_true = data[data.shape[0]//2, :]
+
 
 # ==============================================================
 # 2. 窗函数 / 分辨率度量 / 参数反解
@@ -160,12 +165,14 @@ def new_ax(title):
 
 figs = {k: new_ax(WNAME[k]) for k in WINDOWS}
 
-max_ele, step, start = 48, 8, 8
+max_ele, step, start = 49, 12, 12
 N_ele_list = list(range(start, max_ele, step))
 
 # ---- 关键：N_ele -> (color, ls, lw) 的唯一映射表，所有图共用 ----
 _LS = ['-', '--', '-.', ':', (0, (5, 1, 1, 1, 1, 1)), (0, (3, 1, 1, 1, 1, 1, 1, 1))]
-_CL = plt.cm.jet(np.linspace(1, 0, len(N_ele_list)))
+# _CL = plt.cm.jet(np.linspace(0.9, 0.1, len(N_ele_list)))
+
+_CL = ["#0072B2", "#E69F00", "#009E73", "#CC79A7"]
 STYLE = {n: dict(color=_CL[j], ls=_LS[j % len(_LS)], lw=1.5)
          for j, n in enumerate(N_ele_list)}
 
@@ -241,6 +248,7 @@ ax.legend(handles=handles, loc="best", fontsize=10)
 ax.set_xlabel('Singular value index')
 ax.set_ylabel('Magnitude')
 ax.grid(alpha=0.3)
+ax.set_ylim(bottom=-50, top=0)
 out = f"../fig/spectrum_recovery/singular_values.pdf"
 fig.savefig(out, dpi=300)
 print("saved:", out)

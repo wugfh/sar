@@ -6,50 +6,192 @@ import h5py
 import imageio as iio
 from matplotlib import font_manager
 import scipy.io as sio
-
-my_font = font_manager.FontProperties(fname="C:/Windows/Fonts/simsun.ttc")
-
-
-
-plt.rc("font", family=my_font.get_name())
+plt.rc("font", family="Times New Roman")
 plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 14
 
-path = "F:\\sar\\fig\\afscan\\focus_all.mat"
-blk_num = 3
+def time_frequency_estimate(path, data, Fs):
+    # reverse the input data
+    sig = data.squeeze()
 
-focus = sio.loadmat(path)['focus_all']
+    nperseg = min(256, sig.size)
+    noverlap = nperseg // 2
 
-print(focus.shape)
-if focus.shape[0] < focus.shape[1]:
-    focus = focus.T
+    f, t, Zxx = signal.stft(
+        sig,
+        fs=Fs,
+        window='hann',
+        nperseg=nperseg,
+        noverlap=noverlap,
+        return_onesided=False
+    )
 
-Fs = 2.5e9
+    f = np.fft.fftshift(f)
+    f = np.flip(f)
+    Zxx = np.fft.fftshift(Zxx, axes=0)
+    Zxx = Zxx/np.max(np.abs(Zxx))
 
+    spec_db = 20 * np.log10(np.abs(Zxx) + 1e-12) # Normalize to 0 dB
+    plt.figure(figsize=(8, 4))
+    plt.pcolormesh(t*1e6, f/1e9, spec_db, shading='gouraud', cmap='jet', vmin=-60, vmax=0)
+    plt.xlabel('time (us)', fontsize=18, fontweight='bold')
+    plt.ylabel('frequency (GHz)', fontsize=18, fontweight='bold')
+    cb = plt.colorbar(label='amplitude (dB)')
+    cb.set_label('amplitude (dB)', fontsize=18, fontweight='bold')
+
+
+    ax = plt.gca()
+    for label in ax.get_xticklabels() + ax.get_yticklabels() + cb.ax.get_yticklabels():
+        label.set_fontweight('bold')
+        label.set_fontsize(14)
+    
+    plt.tight_layout()
+
+    plt.savefig(path + "stft_before.png", dpi=1000, pad_inches=0)
+
+
+def fscan_dramp(sig, Fr, Kfscan, Rc, c):
+    [Na,Nr] = np.shape(sig)
+    tau = 2*Rc/c + (np.arange(Nr)-Nr//2)*(1/Fr)
+    tau = tau[np.newaxis, :]
+    sig = sig*np.exp(-1j*np.pi*Kfscan*(tau)**2)
+
+    return sig
+def fscan_shift(sig, Fr, fc, Rc, c):
+    [Na,Nr] = sig.shape
+    tau = 2*Rc/c + (np.arange(Nr)-Nr//2)*(1/Fr)
+    tau = tau[np.newaxis, :]
+    sig = sig*np.exp(-1j*2*np.pi*fc*tau)
+    return sig
+
+
+def estimate_fscan_center(sig, Fr):
+    Na,Nr = sig.shape
+    sig_ffta = np.fft.fftshift(np.fft.fft(np.fft.fftshift(sig, axes=0), axis=0), axes=0)
+    dphase = np.conj(sig_ffta[:,0:Nr-1])*(sig_ffta[:, 1:Nr])
+    fc = (np.angle(dphase.mean()))/(2*np.pi)*Fr
+    return fc
+    
+
+def estimate_kfscan(sig, Fr, c, Br, lambda_, theta_width):
+    [Na,Nr] = sig.shape
+    range_res = c/(2*Br)
+    azimuth_res = lambda_/(2*theta_width)
+    area = (int(3/azimuth_res), int(3/range_res))
+    max_index1 = np.unravel_index(np.argmax(np.abs(sig[:,0:Nr//2])), sig[:,0:Nr//2].shape)
+    max_index2 = np.unravel_index(np.argmax(np.abs(sig[:,Nr//2:])), sig[:,Nr//2:].shape)
+    max_index2 = (max_index2[0], max_index2[1]+Nr//2)
+    part1 = sig[:, max_index1[1]-area[1]//2:max_index1[1]+area[1]//2]
+    part2 = sig[:, max_index2[1]-area[1]//2:max_index2[1]+area[1]//2]
+    fc1 = estimate_fscan_center(part1, Fr)
+    fc2 = estimate_fscan_center(part2, Fr)
+
+    Tswath = (max_index2[1]/Fr - max_index1[1]/Fr)
+    Kfscan = (fc2-fc1)/Tswath
+    return Kfscan
+
+
+
+single_vr = 63.5
+fscan_vr = 70.2
+c = 299792458
+PRF = 1600
+fs = 2.5e9
 B = 2e9
-focus_fft = np.fft.fftshift(np.fft.fft(np.fft.fftshift(focus, axes=1), axis=1), axes=1)
-freq = np.arange(-focus_fft.shape[1]//2, focus_fft.shape[1]//2)/focus_fft.shape[1]*Fs
+H = 2922
+phi = np.rad2deg(61.83)
+Rc = 6371
+fc = 35e9
+lambda_ = c/fc
+theta_width = np.deg2rad(2.5)
+
+h5format = True
+
+data_filename = "../fig/afscan/example_10_part6_focus.mat"
+
+if h5format:
+    with h5py.File(data_filename, "r") as data:
+        fscan = np.array(data['sig'])
+else:
+    fscan = sio.loadmat("../fig/afscan/example_10_part6_focus.mat")['focus']
+    recovery = sio.loadmat("../fig/afscan/example_10_part6_focus.mat")['focus']
+
+
+
+if h5format:
+    # kfscan = estimate_kfscan(fscan, fs, c, B, lambda_, np.deg2rad(phi))
+    # fscan = fscan_dramp(fscan, fs, kfscan, Rc, c)
+    # f_center = estimate_fscan_center(fscan, fs)
+    # fscan = fscan_shift(fscan, fs, f_center, Rc, c)
+    time_frequency_estimate("../fig/afscan/", fscan[12500, :], fs)
+    exit()
+
+fscan_bench = np.abs(fscan[200:300, 2259:2330]).mean()
+recovery_bench = np.abs(recovery[200:300, 2259:2330]).mean()
+
+
+fscan_power_mean = np.percentile(np.abs(fscan), 50, axis=0)
+recovery_power_mean = np.percentile(np.abs(recovery), 50, axis=0)
+print("shape of fscan power mean: ", fscan_power_mean.shape)
+fscan_snr = 20*np.log10(fscan_power_mean/fscan_bench)
+recovery_snr = 20*np.log10(recovery_power_mean/recovery_bench)
+
+
+
+H = 2922
+phi = np.rad2deg(61.83)
+Rc = 6371
+range_swath = (np.arange(fscan.shape[1])-fscan.shape[1]//2) * c / (2 * fs) + Rc
+doa = np.arccos(H/range_swath)
+ground_swath = H*np.tan(doa)
+ground_swath = ground_swath - ground_swath[0]
+
+ksize = 50/(ground_swath[1] - ground_swath[0])
+fscan_snr = np.convolve(fscan_snr, np.ones(int(ksize))/int(ksize), mode='same')
+recovery_snr = np.convolve(recovery_snr, np.ones(int(ksize))/int(ksize), mode='same')
+
+th = np.arange(3, 12, 1)
+fscan_swath_list = []
+recovery_swath_list = []
+
+for th in range(3, 12):
+    fscan_thresh = fscan_snr > th
+    recovery_thresh = recovery_snr > th
+    fscan_left = 0
+    fscan_right = 0
+    recovery_left = 0
+    recovery_right = 0
+    for i in range(len(fscan_thresh)-1):
+        if fscan_left == 0 and fscan_thresh[i] == True:
+            fscan_left = i
+        if recovery_left == 0 and recovery_thresh[i] == True:
+            recovery_left = i
+    for i in range(len(fscan_thresh)-1, 0, -1):
+        if fscan_right == 0 and fscan_thresh[i] == True:
+            fscan_right = i
+        if recovery_right == 0 and recovery_thresh[i] == True:
+            recovery_right = i
+    fscan_swath = ground_swath[fscan_right] - ground_swath[fscan_left]
+    recovery_swath = ground_swath[recovery_right] - ground_swath[recovery_left]
+    fscan_swath_list.append(fscan_swath)
+    recovery_swath_list.append(recovery_swath)
+print("max SNR: fscan: {} dB, recovery: {} dB".format(np.max(fscan_snr), np.max(recovery_snr)))
+
 plt.figure()
-plt.plot(20*np.log10(np.abs(focus_fft[8700,:])/np.max(np.abs(focus_fft[8700,:]))))
-plt.ylabel("Amplitude (dB)")
-plt.xlabel("Range")
-plt.ylim([-60, 0])
-plt.grid(alpha=0.3)
-plt.savefig("../fig/afscan/part_focus_super_upsample_freq.png", dpi=300)
+plt.plot(ground_swath, fscan_snr, label="FSAR", linewidth=2)
+plt.plot(ground_swath, recovery_snr, label="Recovery", linewidth=2)
+plt.axhline(y=4, color='k', linestyle='--', label="4 dB SNR threshold")
+plt.xlabel("Ground (m)", fontsize=18, fontweight='bold')
+plt.ylabel("SNR (dB)", fontsize=18, fontweight='bold')
+plt.legend(fontsize=14)
+plt.grid()
+ax = plt.gca()
+for label in ax.get_xticklabels() + ax.get_yticklabels():
+    label.set_fontweight('bold')
+    label.set_fontsize(14)
+plt.savefig("../fig/afscan/snr_recovery.pdf", dpi=300)
 
 
-rect = np.abs(freq)<B/2
-focus_fft = focus_fft * rect[np.newaxis,:]
-
-kaiser = np.kaiser(focus_fft.shape[1], beta=5)
-focus_fft = focus_fft * kaiser[np.newaxis,:]
-
-focus = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(focus_fft, axes=1), axis=1), axes=1)
-
-tif_path = f"../fig/afscan/part_focus_super_upsample.tif"
-image_abs = np.abs(focus)
-image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
-iio.imwrite(tif_path, image_norm)
 
 
 
