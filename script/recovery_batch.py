@@ -19,7 +19,7 @@ plt.rc("font", family=my_font.get_name())
 plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 14
 
-method = "tv"
+method = "unrecovered"
 
 
 
@@ -33,7 +33,7 @@ start_100 = 9500
 start_70 = 7300
 start_130 = 9000
 
-scene = "bigpoint"
+scene = "weak"
 
 print("Scene: {}".format(scene))
 print("Method: {}".format(method))

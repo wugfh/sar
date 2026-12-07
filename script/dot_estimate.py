@@ -1,5 +1,6 @@
 from os import path
 
+from matplotlib.ticker import FuncFormatter, MultipleLocator
 import numpy as np
 import scipy.signal as signal
 import matplotlib.pyplot as plt
@@ -288,20 +289,22 @@ if __name__ == "__main__":
     ax2 = fig2.gca()
 
 
-    method = ["proposed", "unrecovered", "tv", "l1"]
-    color_list = ["#0072B2", "#CC3311", "#0D9D77", "#E06B11"]
-    style_list = [None, ":", "--", "-."]
+    method = ["unrecovered", "proposed", "tv", "l1"]
+    color_list = ["#CC3311", "#0072B2", "#0D9D77", "#E06B11"]
+    style_list = [":", None, "--", "-."]
     select_pos = None
+
     for m in method:
         data_path = f"F:/sar/fig/afscan/par_focus_super_100_bigpoint_win_{m}.mat"
         data = sio.loadmat(data_path)['focus']
         print("method:", m)
         Nr = data.shape[1]
         freq = np.arange(-Nr/2, Nr/2, 1) * fs/Nr
-        # rect_win = np.kaiser(Nr, 3)
-        rect_win = np.abs(freq) < B/2
+        rect_win = np.kaiser(Nr, 3)
+        # rect_win = np.abs(freq) < B/2
         data_fft = np.fft.fftshift(np.fft.fft(np.fft.fftshift(data, axes=1), axis=1), axes=1)
-        data_fft = data_fft * rect_win[None, :]
+        if m != "unrecovered":
+            data_fft = data_fft * rect_win[None, :]
         data = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(data_fft, axes=1), axis=1), axes=1)
     
         r, angle, pos = fscan_estimator.dot_estimate(data, area, 16)
@@ -327,6 +330,7 @@ if __name__ == "__main__":
         fscan_atarget = fscan_atarget/np.max(fscan_atarget)
         x_da = np.linspace(da[0], da[1], len(fscan_atarget))
         ax2.plot(x_da, 20*np.log10(fscan_atarget), label=label_text, linewidth=2, color=color, linestyle=style)
+        # ax2.plot(x_da, np.unwrap(np.angle(fscan_atarget)- ref_phase), label=label_text, linewidth=2, color=color, linestyle=style)
 
         fig3 = plt.figure(figsize=(10, 10))
         ax3 = fig3.gca()
@@ -357,10 +361,10 @@ if __name__ == "__main__":
     ax2.tick_params(which='minor', length=2.0, width=0.6, direction='in')
     ax1.margins(x=0.01, y=0.05)
     ax2.margins(x=0.01, y=0.05)
-    ax1.set_xlabel("range (m)", fontsize=27, fontweight='bold')
-    ax2.set_xlabel("range (m)", fontsize=27, fontweight='bold')
-    ax1.set_ylabel("amplitude (dB)", fontsize=27, fontweight='bold')
-    ax2.set_ylabel("amplitude (dB)", fontsize=27, fontweight='bold')
+    ax1.set_xlabel("Range (m)", fontsize=27, fontweight='bold')
+    ax2.set_xlabel("Azimuth (m)", fontsize=27, fontweight='bold')
+    ax1.set_ylabel("Amplitude (dB)", fontsize=27, fontweight='bold')
+    ax2.set_ylabel("Amplitude (dB)", fontsize=27, fontweight='bold')
     ax1.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
             edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
     ax2.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
@@ -375,6 +379,71 @@ if __name__ == "__main__":
 
     ax1.figure.savefig('../fig/afscan/recovery_sidelode_range.pdf', dpi=300, bbox_inches='tight')
     ax2.figure.savefig('../fig/afscan/recovery_sidelode_azimuth.pdf', dpi=300, bbox_inches='tight')
+
+
+    # fig = plt.figure(figsize=(10, 5))
+    # ax = fig.gca()
+    # ref = None
+    # data_ref = None
+    # for m in method:
+    #     data_path = f"F:/sar/fig/afscan/par_focus_super_70_car_win_{m}.mat"
+    #     data = sio.loadmat(data_path)['focus']
+    #     print("method:", m)
+    #     Nr = data.shape[1]
+    #     freq = np.arange(-Nr/2, Nr/2, 1) * fs/Nr
+    #     # rect_win = np.kaiser(Nr, 3)
+    #     rect_win = np.abs(freq) < B/2
+    #     data_fft = np.fft.fftshift(np.fft.fft(np.fft.fftshift(data, axes=1), axis=1), axes=1)
+    #     data_fft = data_fft * rect_win[None, :]
+    #     data = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(data_fft, axes=1), axis=1), axes=1)
+
+    #     if data_ref is None:
+    #         data_ref = data
+    #     coherence = []
+
+    #     for i in range(data.shape[1]):
+    #         profile_data = data[:, i]
+    #         ref_data = data_ref[:, i]
+    #         coh = np.abs(np.sum(profile_data*ref_data.conj()))/np.sqrt(np.sum(np.abs(profile_data)**2)*np.sum(np.abs(ref_data)**2))
+    #         coherence.append(coh)
+    #     print(f"{m} coherence: Mean { np.mean(coherence):.3f}, std {np.std(coherence):.6f}")
+
+    #     profile = data[:, data.shape[1]//2]
+    #     if ref is None:
+    #         ref = profile
+
+    #     label_text = m
+    #     color = color_list[method.index(m)]
+    #     style = style_list[method.index(m)]
+    #     # phase_diff = np.angle(profile)- ref_phase
+
+    #     ax.plot(np.unwrap(np.angle(profile*ref.conj())), label=label_text, linewidth=2, color=color, linestyle=style)
+    # ax.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
+    # ax.minorticks_on()
+    # ax.set_xlabel("Azimuth sample", fontsize=27, fontweight='bold')
+    # ax.set_ylabel("Phase (rad)", fontsize=27, fontweight='bold')
+    # ax.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
+    #         edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
+    # for label in ax.get_xticklabels() + ax.get_yticklabels():
+    #     label.set_fontsize(21)
+    #     label.set_fontweight('bold')
+
+    # def _2pi_formatter(x, pos):
+    #     n = int(round(x / (2*np.pi)))   # 以 2π 为单位的序号
+    #     if n == 0:
+    #         return '0'
+    #     if n == 1:
+    #         return r'$2\pi$'
+    #     if n == -1:
+    #         return r'$-2\pi$'
+    #     return rf'${2*n}\pi$'
+    #     # 让主刻度间隔为 2π
+    # ax.yaxis.set_major_locator(MultipleLocator(2*np.pi))
+    
+    # ax.yaxis.set_major_formatter(FuncFormatter(_2pi_formatter))
+
+    # ax.figure.savefig('../fig/afscan/recovery_sidelode_phase.pdf', dpi=300, bbox_inches='tight')
+        
 
 
     # fig.tight_layout()

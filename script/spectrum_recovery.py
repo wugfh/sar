@@ -382,19 +382,18 @@ if __name__ == "__main__":
     rng = cp.random.default_rng(42)
 
     # 4.2  Point targets  (sinusoids in frequency domain)
-    n_pts =  1
-    tau_pts = cp.array([0])  
+    n_pts =  300
+    tau_pts = cp.linspace(-Nr/Fs/3, Nr/Fs/3, n_pts)  
     tau = cp.arange(-Nr/2, Nr/2)*1/Fs  # time axis [s]
     Kr = B / Tp
     # tau_pts = cp.random.normal(-Nr/Fs/2, Nr/Fs/2, n_pts)
     tau_pts = cp.sort(tau_pts)
     amp_pts = cp.zeros(n_pts)
-    # amp_pts[0:n_pts//3] = cp.random.normal(15, 10, n_pts//3)
-    # amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
-    # amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
-    # amp_pts = 10**(amp_pts/20)
-    amp_pts = 100*cp.array([1])
-    # amp_pts = 100*cp.ones(n_pts)
+    amp_pts[0:n_pts//3] = cp.random.normal(10, 15, n_pts//3)
+    amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
+    amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
+    amp_pts = 10**(amp_pts/20)
+    # amp_pts = 100*cp.array([1, 1, 1])
     # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
     x_sparse = cp.zeros(Nr, dtype=complex)
     W = cp.abs(freq - f0) < B/2
@@ -425,7 +424,7 @@ if __name__ == "__main__":
     x_true = x_true * W
     x_clean = x_true
 
-    SNR_dB = 40 if real_data else 25
+    SNR_dB = 40 if real_data else 40
 
     y_clean_f = P2 * x_true
     x_clean_f = x_clean.copy()
@@ -523,17 +522,16 @@ if __name__ == "__main__":
     # Puse = P_x2
     P_x2 = Puse
     x2 = solve_c_based_cg(y, P_x2, hy1, lam=lam, eps=1e-4, tol=1e-8)
+    _, Sy = build_annihilating_filter(y, order, 0, filter_cnt=filter_cnt, return_raw=True)
 
 
 
+    lam1 = cp.arange(0, filter_cnt)
 
-    # lam1 = cp.arange(0, filter_cnt)
-    lam1 = cp.ones(filter_cnt)
-    lam1[:filter_cnt//2] = 0
     lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
 
     if approximate:
-        lam_all = 1e-1
+        lam_all = 5e-3*10**(Sy[0]/10)
     else:
         lam_all = 1e-7
     F_now = None
@@ -548,11 +546,17 @@ if __name__ == "__main__":
     time_list_pcg = []
     time_list_fastpcg = []
     x_fastpcg = None
-    while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
-        x_pre = xt
+    while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-2:
         start = time.time()
-        hy, _ = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt)
+        
+        x_pre = xt
+        xt = xt/cp.sqrt(cp.sum(cp.abs(xt)**2))*cp.sqrt(cp.sum(cp.abs(y)**2))
+        hy, S = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt, return_raw=True)
+        print("y:{}, x:{}".format(Sy[0], S[0]))
+        lam_use = lam_all / 10**(S[0]/10)
+
         end = time.time()
+
         # print("Time taken for SVD: {:.2f} seconds".format(end - start))
         time_list_svd.append(end - start)
         if approximate:
@@ -567,7 +571,7 @@ if __name__ == "__main__":
             hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
             hy_relax = cp.fft.ifft(hy_fft)
 
-            x_af = solve_c_based_cg_approximate(y, Puse, hy_relax[None, :], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
+            x_af = solve_c_based_cg_approximate(y, Puse, hy_relax[None, :], lam=cp.array([lam_use]), eps=0, tol=1e-8, warm_start=xt)
             end = time.time()
             # print("Time taken for fast PCG: {:.2f} seconds".format(end - start))
             time_list_fastpcg.append(end - start)
@@ -623,60 +627,35 @@ if __name__ == "__main__":
     # plt.grid(alpha=0.3)
     # plt.savefig("../fig/spectrum_recovery/F_iter.pdf", dpi=300)
         
-    # end_af = time.time()
-    # print("hy shape:", hy.shape)
-    # print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
-    # start_lasso = time.time()
-    # if real_data:
-    #     lam = 1e-1
-    # else:
-    #     lam = 1e2
-    # y_ifft = cp.fft.ifft(y)
-    # p = cp.fft.ifft(Puse)
-    # x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
-    # x = cp.fft.fft(x)
-    # x_lasso = x
-    # end_lasso = time.time()
-    # print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
+    end_af = time.time()
+    print("hy shape:", hy.shape)
+    print("Time taken for annihilating filter recovery: {:.2f} seconds".format(end_af - start_af))
+    start_lasso = time.time()
+    if real_data:
+        lam = 1
+    else:
+        lam = 1e2
+    y_ifft = cp.fft.ifft(y)
+    p = cp.fft.ifft(Puse)
+    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-6, verbose=False)
+    x = cp.fft.fft(x)
+    x_lasso = x
+    end_lasso = time.time()
+    print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
 
-    while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
-        x_pre = xt
-        start = time.time()
-        hy, _ = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt)
-        end = time.time()
-        # print("Time taken for SVD: {:.2f} seconds".format(end - start))
-        time_list_svd.append(end - start)
-        if approximate:
-            start = time.time()
-            h_pad = cp.zeros((hy.shape[0], Nr), dtype=cp.complex128)
-            h_len = min(hy.shape[1], Nr)
-            h_pad[:, :h_len] = cp.asarray(hy[:, :h_len])
-            hy_fft = cp.fft.fft(h_pad, axis=1)
-            hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
 
-            hy_fft = cp.sqrt(hy_fft)
-            hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
-            hy_relax = cp.fft.ifft(hy_fft)
-
-            x_lasso = solve_c_based_cg_approximate(y, Puse, hy_relax[None, :], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
-            end = time.time()
-            # print("Time taken for fast PCG: {:.2f} seconds".format(end - start))
-            time_list_fastpcg.append(end - start)
-            x_fastpcg = x_lasso
-        
-    x_tv = x_lasso
-    # start_lasso = time.time()
-    # if real_data:
-    #     lam = 1e-1
-    # else:
-    #     lam = 1e2
-    # y_ifft = cp.fft.ifft(y)
-    # p = cp.fft.ifft(Puse)
-    # x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-4, verbose=False)
-    # x = cp.fft.fft(x)
-    # x_tv = x
-    # end_lasso = time.time()
-    # print("Time taken for TV recovery: {:.2f} seconds".format(end_lasso - start_lasso))
+    start_lasso = time.time()
+    if real_data:
+        lam = 1
+    else:
+        lam = 1e2
+    y_ifft = cp.fft.ifft(y)
+    p = cp.fft.ifft(Puse)
+    x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-6, verbose=False)
+    x = cp.fft.fft(x)
+    x_tv = x
+    end_lasso = time.time()
+    print("Time taken for TV recovery: {:.2f} seconds".format(end_lasso - start_lasso))
 
     x_af = x_af*W
     x_lasso = x_lasso*W
@@ -736,34 +715,34 @@ if __name__ == "__main__":
     Sx_lasso = cp.sum(Sx_lasso) - cp.cumsum(Sx_lasso)
 
     plt.figure(figsize=(12, 8))
-    plt.plot(((Sx_af).get()), label = "singular values of x_mm")
-    plt.plot(((Sx_lasso).get()), label = "singular values of x_lasso")
-    plt.plot(((Sy).get()), label = r"singular values of Y")
-    plt.plot(((S_xt).get()), label = r"singular values of X")
+    plt.plot(((Sx_af).get()), label = "Alg 2")
+    plt.plot(((Sx_lasso).get()), label = r"$\ell_1$")
+    plt.plot(((Sy).get()), label = r"Y")
+    plt.plot(((S_xt).get()), label = r"X")
     plt.legend(loc="best")
     plt.xlabel('Singular value index'); plt.ylabel('Magnitude (dB)')
     plt.grid(alpha=0.3)
     # plt.ylim([-100, 0])
-    plt.savefig("../fig/spectrum_recovery/filter_enegy.png", dpi=300)
+    plt.savefig("../fig/spectrum_recovery/filter_enegy.pdf", dpi=300)
 
     _, Sy = build_annihilating_filter(y, order, 0)
     # print("Sy:", Sy[:50])
-    _, Sx1 = build_annihilating_filter(x1, order, 0)
+    _, Stv = build_annihilating_filter(x_tv, order, 0)
     _, Saf = build_annihilating_filter(x_af, order, 0)
     _, S_lasso = build_annihilating_filter(x_lasso, order, 0)
     _, S_xt = build_annihilating_filter(x_true, order, 0)
     plt.figure(figsize=(9, 6))
-    plt.plot(((Saf).get()), label = "singular values of x_af")
-    plt.plot(((S_lasso).get()), label = "singular values of x_lasso")
-    plt.plot(((Sy).get()), label = r"singular values of Y")
-    plt.plot(((S_xt).get()), label = r"singular values of X")
-    plt.plot(((Sx1).get()), label = "singular values of x1")
+    plt.plot(((Saf).get()), label = "Alg 2")
+    plt.plot(((S_lasso).get()), label = r"$\ell_1$")
+    plt.plot(((Sy).get()), label = r"Y")
+    plt.plot(((S_xt).get()), label = r"X", linestyle='dashed')
+    plt.plot(((Stv).get()), label = "TV", linestyle='dashed')
     # plt.plot(20*np.log10((S_clean).get()), label = "singular values of y_clean")
     plt.legend(loc="best")
     plt.xlabel('Singular value index'); plt.ylabel('Magnitude (dB)')
     plt.grid(alpha=0.3)
     plt.ylim([-50, 0])
-    plt.savefig("../fig/spectrum_recovery/singular_values.png", dpi=300)
+    plt.savefig("../fig/spectrum_recovery/singular_values.pdf", dpi=300)
 
 
 
@@ -907,7 +886,8 @@ if __name__ == "__main__":
     def plot_results(y_ifft, x_true_ifft, x_ifft, method):
         method_label = method
         if method == "l1":
-            method_label = r"$\ell_1$-norm"
+            # method_label = r"$\ell_1$-norm"
+            method_label = r"Fixed rank shrinkage"
         if method == "l2":
             method_label = r"$\ell_2$-norm"
         plt.figure()

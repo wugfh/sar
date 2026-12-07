@@ -27,11 +27,28 @@ f0  = 35e9
 # ==============================================================
 data_path = "F:\\sar\\fig\\afscan\\focus_all_100_single.mat"
 data   = cp.array(sio.loadmat(data_path)["focus_all"])
+x_true_t = data[data.shape[0]//2, :]
 data   = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(data, axes=1), axis=1), axes=1)
 x_true = data[data.shape[0]//2, :]
 Nr = x_true.shape[0]
 df = Fs/Nr
 freq = f0 + (cp.arange(Nr) - Nr//2)*df
+
+SNR_dB = 20
+
+peak_amp = cp.max(cp.abs(x_true_t))
+
+
+noise_rms = peak_amp / (10 ** (SNR_dB / 20.0))
+rng = cp.random.default_rng(42)
+n_t = (
+    rng.standard_normal(Nr)
+    + 1j * rng.standard_normal(Nr)
+) * (noise_rms / cp.sqrt(2.0))
+
+noise_f = cp.fft.fftshift(
+    cp.fft.fft(cp.fft.fftshift(n_t))
+)
 
 Nr = x_true.shape[0]
 Tr   = Nr/Fs
@@ -160,7 +177,6 @@ def new_ax(title):
     ax.tick_params(axis='both', which='major', labelsize=12, direction='in', length=6, width=1)
     ax.tick_params(axis='both', which='minor', labelsize=12, direction='in', length=3, width=1)
     ax.minorticks_on()
-    ax.set_title(title, fontsize=13)
     return fig, ax
 
 figs = {k: new_ax(WNAME[k]) for k in WINDOWS}
@@ -215,7 +231,7 @@ for i_ele, N_ele in enumerate(N_ele_list):
 
     for kind in WINDOWS:
         win = make_win(kind, freq, Bw, sigma_f, beta_k, P2_c)
-        figs[kind][1].plot(sv_tail(x_true*win),
+        figs[kind][1].plot(sv_tail(x_true*win+n_t)/S_xt,
                            color=st['color'], ls=st['ls'], lw=st['lw'],
                            label=f"Y, $B_t/B_w = {r_ant:.2f}$")
 
@@ -233,12 +249,13 @@ handles = [Line2D([], [], color=STYLE[n]['color'], ls=STYLE[n]['ls'],
 handles.append(Line2D([], [], color='black', lw=2, label=r"X"))
 
 for kind, (fig, ax) in figs.items():
-    ax.plot(S_xt, color='black', linewidth=2, zorder=5, label=r"X")  
+    ax.plot(S_xt/S_xt, color='black', linewidth=1.5, zorder=5, label=r"X")  
     ax.legend(handles=handles, loc="best", fontsize=10)
-    ax.set_xlabel('Singular value index')
+    ax.set_xlabel('Start of singular value tail')
     ax.set_ylabel('Magnitude')
     ax.grid(alpha=0.3)
-    out = f"../fig/spectrum_recovery/singular_values_{kind}.pdf"
+    # ax.set_ylim(bottom=-50, top=0)
+    out = f"../fig/spectrum_recovery/singular_values_{kind}_itself.pdf"
     fig.savefig(out, dpi=300)
     print("saved:", out)
 
