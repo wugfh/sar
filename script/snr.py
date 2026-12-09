@@ -105,7 +105,7 @@ fc = 35e9
 lambda_ = c/fc
 theta_width = np.deg2rad(2.5)
 
-h5format = True
+h5format = False
 
 data_filename = "../fig/afscan/example_10_part6_focus.mat"
 
@@ -113,8 +113,8 @@ if h5format:
     with h5py.File(data_filename, "r") as data:
         fscan = np.array(data['sig'])
 else:
-    fscan = sio.loadmat("../fig/afscan/example_10_part6_focus.mat")['focus']
-    recovery = sio.loadmat("../fig/afscan/example_10_part6_focus.mat")['focus']
+    fscan = sio.loadmat("../fig/afscan/par_focus_super_100_bigscene_win_unrecovered.mat")['focus']
+    recovery = sio.loadmat("../fig/afscan/par_focus_super_100_bigscene_win_proposed.mat")['focus']
 
 
 
@@ -130,8 +130,8 @@ fscan_bench = np.abs(fscan[200:300, 2259:2330]).mean()
 recovery_bench = np.abs(recovery[200:300, 2259:2330]).mean()
 
 
-fscan_power_mean = np.percentile(np.abs(fscan), 50, axis=0)
-recovery_power_mean = np.percentile(np.abs(recovery), 50, axis=0)
+fscan_power_mean = np.percentile(np.abs(fscan), 75, axis=0)
+recovery_power_mean = np.percentile(np.abs(recovery), 75, axis=0)
 print("shape of fscan power mean: ", fscan_power_mean.shape)
 fscan_snr = 20*np.log10(fscan_power_mean/fscan_bench)
 recovery_snr = 20*np.log10(recovery_power_mean/recovery_bench)
@@ -177,18 +177,20 @@ for th in range(3, 12):
     recovery_swath_list.append(recovery_swath)
 print("max SNR: fscan: {} dB, recovery: {} dB".format(np.max(fscan_snr), np.max(recovery_snr)))
 
-plt.figure()
-plt.plot(ground_swath, fscan_snr, label="FSAR", linewidth=2)
-plt.plot(ground_swath, recovery_snr, label="Recovery", linewidth=2)
-plt.axhline(y=4, color='k', linestyle='--', label="4 dB SNR threshold")
-plt.xlabel("Ground (m)", fontsize=18, fontweight='bold')
-plt.ylabel("SNR (dB)", fontsize=18, fontweight='bold')
-plt.legend(fontsize=14)
+fig = plt.figure(figsize=(8, 4))
+ax = fig.gca()
+plt.plot(ground_swath, fscan_snr, label="Unrecovered", linewidth=2)
+plt.plot(ground_swath, recovery_snr, label="Alg 2", linewidth=2)
+# plt.axhline(y=4, color='k', linestyle='--', label="4 dB SNR threshold")
+plt.xlabel("Ground (m)", fontsize=27, fontweight='bold')
+plt.ylabel("SNR (dB)", fontsize=27, fontweight='bold')
+ax.minorticks_on()
+plt.legend(fontsize=21)
 plt.grid()
-ax = plt.gca()
 for label in ax.get_xticklabels() + ax.get_yticklabels():
     label.set_fontweight('bold')
-    label.set_fontsize(14)
+    label.set_fontsize(21)
+plt.tight_layout()
 plt.savefig("../fig/afscan/snr_recovery.pdf", dpi=300)
 
 

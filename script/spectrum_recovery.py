@@ -382,24 +382,25 @@ if __name__ == "__main__":
     rng = cp.random.default_rng(42)
 
     # 4.2  Point targets  (sinusoids in frequency domain)
-    n_pts =  300
-    tau_pts = cp.linspace(-Nr/Fs/3, Nr/Fs/3, n_pts)  
+    n_pts =  3
+    # tau_pts = cp.linspace(-Nr/Fs/3, Nr/Fs/3, n_pts)  
+    tau_pts = cp.array([-6/B, 0, 8/B])
     tau = cp.arange(-Nr/2, Nr/2)*1/Fs  # time axis [s]
     Kr = B / Tp
     # tau_pts = cp.random.normal(-Nr/Fs/2, Nr/Fs/2, n_pts)
     tau_pts = cp.sort(tau_pts)
-    amp_pts = cp.zeros(n_pts)
-    amp_pts[0:n_pts//3] = cp.random.normal(10, 15, n_pts//3)
-    amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
-    amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
-    amp_pts = 10**(amp_pts/20)
-    # amp_pts = 100*cp.array([1, 1, 1])
+    # amp_pts = cp.zeros(n_pts)
+    # amp_pts[0:n_pts//3] = cp.random.normal(10, 15, n_pts//3)
+    # amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
+    # amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
+    # amp_pts = 10**(amp_pts/20)
+    amp_pts = 100*cp.array([0.5, 1, 0.5])
     # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
     x_sparse = cp.zeros(Nr, dtype=complex)
     W = cp.abs(freq - f0) < B/2
 
-    match_chirp = False
-    real_data = True
+    match_chirp = True
+    real_data = False
     approximate = True
 
     for k in range(n_pts):
@@ -424,7 +425,7 @@ if __name__ == "__main__":
     x_true = x_true * W
     x_clean = x_true
 
-    SNR_dB = 40 if real_data else 40
+    SNR_dB = 40 if real_data else 25
 
     y_clean_f = P2 * x_true
     x_clean_f = x_clean.copy()
@@ -531,7 +532,8 @@ if __name__ == "__main__":
     lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
 
     if approximate:
-        lam_all = 5e-3*10**(Sy[0]/10)
+        # lam_all = 5e-3*10**(Sy[0]/10)
+        lam_all = 1e1
     else:
         lam_all = 1e-7
     F_now = None
@@ -637,7 +639,7 @@ if __name__ == "__main__":
         lam = 1e2
     y_ifft = cp.fft.ifft(y)
     p = cp.fft.ifft(Puse)
-    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-6, verbose=False)
+    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-3, verbose=False)
     x = cp.fft.fft(x)
     x_lasso = x
     end_lasso = time.time()
@@ -651,7 +653,7 @@ if __name__ == "__main__":
         lam = 1e2
     y_ifft = cp.fft.ifft(y)
     p = cp.fft.ifft(Puse)
-    x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-6, verbose=False)
+    x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-3, verbose=False)
     x = cp.fft.fft(x)
     x_tv = x
     end_lasso = time.time()
@@ -733,9 +735,9 @@ if __name__ == "__main__":
     _, S_xt = build_annihilating_filter(x_true, order, 0)
     plt.figure(figsize=(9, 6))
     plt.plot(((Saf).get()), label = "Alg 2")
-    plt.plot(((S_lasso).get()), label = r"$\ell_1$")
+    plt.plot(((S_lasso).get()), label = r"$\ell_1$", linestyle='dashed')
     plt.plot(((Sy).get()), label = r"Y")
-    plt.plot(((S_xt).get()), label = r"X", linestyle='dashed')
+    plt.plot(((S_xt).get()), label = r"X")
     plt.plot(((Stv).get()), label = "TV", linestyle='dashed')
     # plt.plot(20*np.log10((S_clean).get()), label = "singular values of y_clean")
     plt.legend(loc="best")

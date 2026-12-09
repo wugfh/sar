@@ -81,7 +81,7 @@ class DotEstimator:
         
         return islr
     
-    def dot_estimate(self, image, area, uprate):
+    def dot_estimate(self, image, area, uprate, pos = None):
         plt.figure(figsize=(4*self.points_n, 8))
         # Convert numerical values to corresponding letters
         alphabet = 'abcdefghijklmnopqrstuvwxyz'
@@ -97,17 +97,22 @@ class DotEstimator:
         azimuth_islr = []
         look_angle = []
         point_pos = []
-        while cnt < self.points_n:
-           
-            max_index = np.unravel_index(np.argmax(np.abs(image_copy)), image_copy.shape)
-            if max_index[0] < area[0]//2 or max_index[0] > image_copy.shape[0]-area[0]//2 or max_index[1] < area[1]//2 or max_index[1] > image_copy.shape[1]-area[1]//2:
-                # print("The maximum point is out of the area:\n shape {}  maxindex:{}   area:{}.".format(image_copy.shape, max_index, area))
-                up = np.maximum(0, max_index[0] - area[0]//2)
-                down = np.minimum(image_copy.shape[0], max_index[0] + area[0]//2)
-                left = np.maximum(0, max_index[1] - area[1]//2)
-                right = np.minimum(image_copy.shape[1], max_index[1] + area[1]//2)
-                image_copy[up:down, left:right] = 0
-                continue
+        point_n = self.points_n
+        if pos is not None:
+            point_n = len(pos)
+        while cnt < point_n:
+            if pos is None:
+                max_index = np.unravel_index(np.argmax(np.abs(image_copy)), image_copy.shape)
+                if max_index[0] < area[0]//2 or max_index[0] > image_copy.shape[0]-area[0]//2 or max_index[1] < area[1]//2 or max_index[1] > image_copy.shape[1]-area[1]//2:
+                    # print("The maximum point is out of the area:\n shape {}  maxindex:{}   area:{}.".format(image_copy.shape, max_index, area))
+                    up = np.maximum(0, max_index[0] - area[0]//2)
+                    down = np.minimum(image_copy.shape[0], max_index[0] + area[0]//2)
+                    left = np.maximum(0, max_index[1] - area[1]//2)
+                    right = np.minimum(image_copy.shape[1], max_index[1] + area[1]//2)
+                    image_copy[up:down, left:right] = 0
+                    continue
+            else:
+                max_index = pos[cnt]
             # print("Position of the maximum point in the image:", max_index)
             target = image_copy[max_index[0]-area[0]//2:max_index[0]+area[0]//2, max_index[1]-area[1]//2:max_index[1]+area[1]//2]
             target_up = self.upsample(np.array(target), (uprate, uprate))
@@ -184,20 +189,34 @@ class DotEstimator:
             # print("range pslr: ", self.get_pslr(fscan_rtarget))
             # print("azimuth pslr: ", self.get_pslr(fscan_atarget))
             pslr = self.get_pslr(fscan_rtarget)
-            if pslr < -8:
+            if pos is None:
+                if pslr < -8:
+                    range_pslr.append(self.get_pslr(fscan_rtarget))
+                    range_islr.append(self.get_islr(fscan_rtarget))
+                    look_angle.append(self.get_look_angle(max_index[1], image_copy.shape[1]))
+                    range_res.append(self.get_range_IRW(np.abs(target), uprate))
+            else:
                 range_pslr.append(self.get_pslr(fscan_rtarget))
                 range_islr.append(self.get_islr(fscan_rtarget))
                 look_angle.append(self.get_look_angle(max_index[1], image_copy.shape[1]))
                 range_res.append(self.get_range_IRW(np.abs(target), uprate))
-                point_pos.append(max_index)
 
             pslr = self.get_pslr(fscan_atarget)
-            if pslr < -8:
+            if pos is None:
+                if pslr < -4:
+                    azimuth_pslr.append(self.get_pslr(fscan_atarget))
+                    azimuth_islr.append(self.get_islr(fscan_atarget))
+                    azimuth_res.append(self.get_azimuth_IRW(np.abs(target), uprate))
+                    point_pos.append(max_index)
+            else:
+                print("cnt: ", cnt)
                 azimuth_pslr.append(self.get_pslr(fscan_atarget))
                 azimuth_islr.append(self.get_islr(fscan_atarget))
                 azimuth_res.append(self.get_azimuth_IRW(np.abs(target), uprate))
             # print("range islr: ", self.get_islr(fscan_rtarget))
             # print("azimuth islr: ", self.get_islr(fscan_atarget))
+
+
 
 
             image_copy[max_index[0]-area[0]//2:max_index[0]+area[0]//2, max_index[1]-area[1]//2:max_index[1]+area[1]//2] = 0
@@ -219,21 +238,21 @@ class DotEstimator:
 
 
 
-        print("range resolution: {} m".format(range_res.mean()))
-        print("range resolution std: {} m".format(range_res.std()))
-        print("range pslr: {} dB".format(range_pslr.mean()))
-        print("range pslr std: {} dB".format(range_pslr.std()))
-        print("range islr: {} dB".format(range_islr.mean()))
-        print("range islr std: {} dB".format(range_islr.std()))
+        # print("range resolution: {} m".format(range_res.mean()))
+        # print("range resolution std: {} m".format(range_res.std()))
+        # print("range pslr: {} dB".format(range_pslr.mean()))
+        # print("range pslr std: {} dB".format(range_pslr.std()))
+        # print("range islr: {} dB".format(range_islr.mean()))
+        # print("range islr std: {} dB".format(range_islr.std()))
 
-        # print("azimuth resolution: {} m".format(azimuth_res.mean()))
-        # print("azimuth resolution std: {} m".format(azimuth_res.std()))
-        # print("azimuth pslr: {} dB".format(azimuth_pslr.mean()))
-        # print("azimuth pslr std: {} dB".format(azimuth_pslr.std()))
-        # print("azimuth islr: {} dB".format(azimuth_islr.mean()))
-        # print("azimuth islr std: {} dB".format(azimuth_islr.std()))
+        print("azimuth resolution: {} m".format(azimuth_res.mean()))
+        print("azimuth resolution std: {} m".format(azimuth_res.std()))
+        print("azimuth pslr: {} dB".format(azimuth_pslr.mean()))
+        print("azimuth pslr std: {} dB".format(azimuth_pslr.std()))
+        print("azimuth islr: {} dB".format(azimuth_islr.mean()))
+        print("azimuth islr std: {} dB".format(azimuth_islr.std()))
+        print("point number: {} ".format(len(point_pos)))
 
-        print("check the number of valid points: {}".format(len(range_res)))
         return range_res, look_angle, point_pos
 
     def pslr_estimate(self, image, area, uprate):
@@ -276,7 +295,7 @@ if __name__ == "__main__":
     Rc = 6371
     fscan_estimator = DotEstimator(point_n=30, c=c, Vr=fscan_vr, PRF=PRF, Fs=fs, path="../fig/afscan/fscan_", H=H, Rc=Rc)
     
-    area = (int(1/(fscan_vr/PRF)), int(3/(c/(2*fs))))
+    area = (int(2/(fscan_vr/PRF)), int(3/(c/(2*fs))))
 
     x = np.array([-area[1]/2, area[1]/2])
     dr = x*fscan_estimator.c/(2*fscan_estimator.Fs)
@@ -293,156 +312,163 @@ if __name__ == "__main__":
     color_list = ["#CC3311", "#0072B2", "#0D9D77", "#E06B11"]
     style_list = [":", None, "--", "-."]
     select_pos = None
+    pos_list = None
 
-    for m in method:
-        data_path = f"F:/sar/fig/afscan/par_focus_super_100_bigpoint_win_{m}.mat"
-        data = sio.loadmat(data_path)['focus']
-        print("method:", m)
-        Nr = data.shape[1]
-        freq = np.arange(-Nr/2, Nr/2, 1) * fs/Nr
-        rect_win = np.kaiser(Nr, 3)
-        # rect_win = np.abs(freq) < B/2
-        data_fft = np.fft.fftshift(np.fft.fft(np.fft.fftshift(data, axes=1), axis=1), axes=1)
-        if m != "unrecovered":
-            data_fft = data_fft * rect_win[None, :]
-        data = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(data_fft, axes=1), axis=1), axes=1)
-    
-        r, angle, pos = fscan_estimator.dot_estimate(data, area, 16)
-        if select_pos is None:
-            select_pos = pos[0]
-
-        target = data[select_pos[0]-area[0]//2:select_pos[0]+area[0]//2, select_pos[1]-area[1]//2:select_pos[1]+area[1]//2]
-        target_up = fscan_estimator.upsample(np.array(target), (16, 16))
-        target = target_up
-
-
-        label_text = m
-        color = color_list[method.index(m)]
-        style = style_list[method.index(m)]
-
-        fscan_rtarget = np.max(np.abs(target), axis=0)
-        fscan_rtarget = fscan_rtarget/np.max(fscan_rtarget)
-        max_pos = np.unravel_index(np.argmax(np.abs(target)), target.shape)
-        x_dr = np.linspace(dr[0], dr[1], len(fscan_rtarget))
-        ax1.plot(x_dr, 20*np.log10(fscan_rtarget), label=label_text, linewidth=2, color=color, linestyle=style)
-
-        fscan_atarget = np.max(np.abs(target), axis=1)
-        fscan_atarget = fscan_atarget/np.max(fscan_atarget)
-        x_da = np.linspace(da[0], da[1], len(fscan_atarget))
-        ax2.plot(x_da, 20*np.log10(fscan_atarget), label=label_text, linewidth=2, color=color, linestyle=style)
-        # ax2.plot(x_da, np.unwrap(np.angle(fscan_atarget)- ref_phase), label=label_text, linewidth=2, color=color, linestyle=style)
-
-        fig3 = plt.figure(figsize=(10, 10))
-        ax3 = fig3.gca()
-
-        im = ax3.imshow(20*np.log10(np.abs(target)/(np.abs(target)).max()), aspect="auto", cmap='jet', extent=[dr[0], dr[1], da[0], da[1]], vmax = 0, vmin = -60)
-        cb = ax3.figure.colorbar(im, ax = ax3, label='amplitude (dB)')
-        cb.set_label('amplitude (dB)', fontsize=27, fontweight='bold')
-        ax3.set_xlabel("Range (m)", fontsize=27, fontweight='bold')
-        ax3.set_ylabel("Azimuth (m)", fontsize=27, fontweight='bold')
-        for label in ax3.get_xticklabels() + ax3.get_yticklabels()+ cb.ax.get_yticklabels():
-            label.set_fontsize(21)
-            label.set_fontweight('bold')
-
-        ax3.figure.savefig(f'../fig/afscan/recovery_sidelode_image_{m}.pdf', dpi=300, bbox_inches='tight')
-        print("\r\n")
-
-    ax1.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
-    ax1.minorticks_on()
-    ax2.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
-    ax2.minorticks_on()
-    ax1.set_axisbelow(True)
-    ax2.set_axisbelow(True)
-    ax1.minorticks_on()
-    ax2.minorticks_on()
-    ax1.tick_params(which='major', length=3.5, width=0.8, direction='in')
-    ax2.tick_params(which='major', length=3.5, width=0.8, direction='in')
-    ax1.tick_params(which='minor', length=2.0, width=0.6, direction='in')
-    ax2.tick_params(which='minor', length=2.0, width=0.6, direction='in')
-    ax1.margins(x=0.01, y=0.05)
-    ax2.margins(x=0.01, y=0.05)
-    ax1.set_xlabel("Range (m)", fontsize=27, fontweight='bold')
-    ax2.set_xlabel("Azimuth (m)", fontsize=27, fontweight='bold')
-    ax1.set_ylabel("Amplitude (dB)", fontsize=27, fontweight='bold')
-    ax2.set_ylabel("Amplitude (dB)", fontsize=27, fontweight='bold')
-    ax1.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
-            edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
-    ax2.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
-            edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
-    for label in ax1.get_xticklabels() + ax1.get_yticklabels():
-        label.set_fontsize(21)
-        label.set_fontweight('bold')
-
-    for label in ax2.get_xticklabels() + ax2.get_yticklabels():
-        label.set_fontsize(21)
-        label.set_fontweight('bold')
-
-    ax1.figure.savefig('../fig/afscan/recovery_sidelode_range.pdf', dpi=300, bbox_inches='tight')
-    ax2.figure.savefig('../fig/afscan/recovery_sidelode_azimuth.pdf', dpi=300, bbox_inches='tight')
-
-
-    # fig = plt.figure(figsize=(10, 5))
-    # ax = fig.gca()
-    # ref = None
-    # data_ref = None
     # for m in method:
-    #     data_path = f"F:/sar/fig/afscan/par_focus_super_70_car_win_{m}.mat"
+    #     data_path = f"F:/sar/fig/afscan/par_focus_super_100_bigpoint_win_{m}.mat"
     #     data = sio.loadmat(data_path)['focus']
     #     print("method:", m)
     #     Nr = data.shape[1]
     #     freq = np.arange(-Nr/2, Nr/2, 1) * fs/Nr
-    #     # rect_win = np.kaiser(Nr, 3)
-    #     rect_win = np.abs(freq) < B/2
+    #     rect_win = np.kaiser(Nr, 3)
+    #     # rect_win = np.abs(freq) < B/2
     #     data_fft = np.fft.fftshift(np.fft.fft(np.fft.fftshift(data, axes=1), axis=1), axes=1)
-    #     data_fft = data_fft * rect_win[None, :]
+    #     if m != "unrecovered":
+    #         data_fft = data_fft * rect_win[None, :]
     #     data = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(data_fft, axes=1), axis=1), axes=1)
 
-    #     if data_ref is None:
-    #         data_ref = data
-    #     coherence = []
+    #     if m == "unrecovered":
+    #         r, angle, pos = fscan_estimator.dot_estimate(data, area, 16)
+    #     else:
+    #         r, angle, pos = fscan_estimator.dot_estimate(data, area, 16, pos_list)
+    #     if pos_list is None:
+    #         pos_list = pos
+    #     if select_pos is None:
+    #         select_pos = pos[6]
 
-    #     for i in range(data.shape[1]):
-    #         profile_data = data[:, i]
-    #         ref_data = data_ref[:, i]
-    #         coh = np.abs(np.sum(profile_data*ref_data.conj()))/np.sqrt(np.sum(np.abs(profile_data)**2)*np.sum(np.abs(ref_data)**2))
-    #         coherence.append(coh)
-    #     print(f"{m} coherence: Mean { np.mean(coherence):.3f}, std {np.std(coherence):.6f}")
+    #     target = data[select_pos[0]-area[0]//2:select_pos[0]+area[0]//2, select_pos[1]-area[1]//2:select_pos[1]+area[1]//2]
+    #     target_up = fscan_estimator.upsample(np.array(target), (16, 16))
+    #     target = target_up
+    
 
-    #     profile = data[:, data.shape[1]//2]
-    #     if ref is None:
-    #         ref = profile
 
     #     label_text = m
     #     color = color_list[method.index(m)]
     #     style = style_list[method.index(m)]
-    #     # phase_diff = np.angle(profile)- ref_phase
 
-    #     ax.plot(np.unwrap(np.angle(profile*ref.conj())), label=label_text, linewidth=2, color=color, linestyle=style)
-    # ax.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
-    # ax.minorticks_on()
-    # ax.set_xlabel("Azimuth sample", fontsize=27, fontweight='bold')
-    # ax.set_ylabel("Phase (rad)", fontsize=27, fontweight='bold')
-    # ax.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
+    #     fscan_rtarget = np.max(np.abs(target), axis=0)
+    #     fscan_rtarget = fscan_rtarget/np.max(fscan_rtarget)
+    #     max_pos = np.unravel_index(np.argmax(np.abs(target)), target.shape)
+    #     x_dr = np.linspace(dr[0], dr[1], len(fscan_rtarget))
+    #     ax1.plot(x_dr, 20*np.log10(fscan_rtarget), label=label_text, linewidth=2, color=color, linestyle=style)
+
+    #     fscan_atarget = np.max(np.abs(target), axis=1)
+    #     fscan_atarget = fscan_atarget/np.max(fscan_atarget)
+    #     x_da = np.linspace(da[0], da[1], len(fscan_atarget))
+    #     ax2.plot(x_da, 20*np.log10(fscan_atarget), label=label_text, linewidth=2, color=color, linestyle=style)
+    #     # ax2.plot(x_da, np.unwrap(np.angle(fscan_atarget)- ref_phase), label=label_text, linewidth=2, color=color, linestyle=style)
+
+    #     fig3 = plt.figure(figsize=(10, 10))
+    #     ax3 = fig3.gca()
+
+    #     im = ax3.imshow(20*np.log10(np.abs(target)/(np.abs(target)).max()), aspect="auto", cmap='jet', extent=[dr[0], dr[1], da[0], da[1]], vmax = 0, vmin = -60)
+    #     cb = ax3.figure.colorbar(im, ax = ax3, label='amplitude (dB)')
+    #     cb.set_label('amplitude (dB)', fontsize=27, fontweight='bold')
+    #     ax3.set_xlabel("Range (m)", fontsize=27, fontweight='bold')
+    #     ax3.set_ylabel("Azimuth (m)", fontsize=27, fontweight='bold')
+    #     for label in ax3.get_xticklabels() + ax3.get_yticklabels()+ cb.ax.get_yticklabels():
+    #         label.set_fontsize(21)
+    #         label.set_fontweight('bold')
+
+    #     ax3.figure.savefig(f'../fig/afscan/recovery_sidelode_image_{m}.pdf', dpi=300, bbox_inches='tight')
+    #     print("\r\n")
+
+    # ax1.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
+    # ax1.minorticks_on()
+    # ax2.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
+    # ax2.minorticks_on()
+    # ax1.set_axisbelow(True)
+    # ax2.set_axisbelow(True)
+    # ax1.minorticks_on()
+    # ax2.minorticks_on()
+    # ax1.tick_params(which='major', length=3.5, width=0.8, direction='in')
+    # ax2.tick_params(which='major', length=3.5, width=0.8, direction='in')
+    # ax1.tick_params(which='minor', length=2.0, width=0.6, direction='in')
+    # ax2.tick_params(which='minor', length=2.0, width=0.6, direction='in')
+    # ax1.margins(x=0.01, y=0.05)
+    # ax2.margins(x=0.01, y=0.05)
+    # ax1.set_xlabel("Range (m)", fontsize=27, fontweight='bold')
+    # ax2.set_xlabel("Azimuth (m)", fontsize=27, fontweight='bold')
+    # ax1.set_ylabel("Amplitude (dB)", fontsize=27, fontweight='bold')
+    # ax2.set_ylabel("Amplitude (dB)", fontsize=27, fontweight='bold')
+    # ax1.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
     #         edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
-    # for label in ax.get_xticklabels() + ax.get_yticklabels():
+    # ax2.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
+    #         edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
+    # for label in ax1.get_xticklabels() + ax1.get_yticklabels():
     #     label.set_fontsize(21)
     #     label.set_fontweight('bold')
 
-    # def _2pi_formatter(x, pos):
-    #     n = int(round(x / (2*np.pi)))   # 以 2π 为单位的序号
-    #     if n == 0:
-    #         return '0'
-    #     if n == 1:
-    #         return r'$2\pi$'
-    #     if n == -1:
-    #         return r'$-2\pi$'
-    #     return rf'${2*n}\pi$'
-    #     # 让主刻度间隔为 2π
-    # ax.yaxis.set_major_locator(MultipleLocator(2*np.pi))
-    
-    # ax.yaxis.set_major_formatter(FuncFormatter(_2pi_formatter))
+    # for label in ax2.get_xticklabels() + ax2.get_yticklabels():
+    #     label.set_fontsize(21)
+    #     label.set_fontweight('bold')
 
-    # ax.figure.savefig('../fig/afscan/recovery_sidelode_phase.pdf', dpi=300, bbox_inches='tight')
+    # ax1.figure.savefig('../fig/afscan/recovery_sidelode_range.pdf', dpi=300, bbox_inches='tight')
+    # ax2.figure.savefig('../fig/afscan/recovery_sidelode_azimuth.pdf', dpi=300, bbox_inches='tight')
+
+
+    fig = plt.figure(figsize=(10, 5))
+    ax = fig.gca()
+    ref = None
+    data_ref = None
+    for m in method:
+        data_path = f"F:/sar/fig/afscan/par_focus_super_130_grass_win_{m}.mat"
+        data = sio.loadmat(data_path)['focus']
+        print("method:", m)
+        Nr = data.shape[1]
+        freq = np.arange(-Nr/2, Nr/2, 1) * fs/Nr
+        # rect_win = np.kaiser(Nr, 3)
+        rect_win = np.abs(freq) < B/2
+        data_fft = np.fft.fftshift(np.fft.fft(np.fft.fftshift(data, axes=1), axis=1), axes=1)
+        data_fft = data_fft * rect_win[None, :]
+        data = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(data_fft, axes=1), axis=1), axes=1)
+
+        if data_ref is None:
+            data_ref = data
+        coherence = []
+
+        for i in range(data.shape[1]):
+            profile_data = data[:, i]
+            ref_data = data_ref[:, i]
+            coh = np.abs(np.sum(profile_data*ref_data.conj()))/np.sqrt(np.sum(np.abs(profile_data)**2)*np.sum(np.abs(ref_data)**2))
+            coherence.append(coh)
+        print(f"{m} coherence: Mean { np.mean(coherence):.3f}, std {np.std(coherence):.6f}")
+
+        profile = data[:, 50]
+        if ref is None:
+            ref = profile
+
+        label_text = m
+        color = color_list[method.index(m)]
+        style = style_list[method.index(m)]
+        # phase_diff = np.angle(profile)- ref_phase
+        diff = (profile*ref.conj())
+        ax.plot(np.unwrap(np.angle(diff)), label=label_text, linewidth=2, color=color, linestyle=style)
+    ax.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
+    ax.minorticks_on()
+    ax.set_xlabel("Azimuth sample", fontsize=27, fontweight='bold')
+    ax.set_ylabel("Phase (rad)", fontsize=27, fontweight='bold')
+    ax.legend(loc='best', ncol=2, frameon=True, framealpha=0.9,
+            edgecolor='0.7', borderpad=0.4, handlelength=2.2, columnspacing=1.0)
+    for label in ax.get_xticklabels() + ax.get_yticklabels():
+        label.set_fontsize(21)
+        label.set_fontweight('bold')
+
+    def _2pi_formatter(x, pos):
+        n = int(round(x / (2*np.pi)))   # 以 2π 为单位的序号
+        if n == 0:
+            return '0'
+        if n == 1:
+            return r'$2\pi$'
+        if n == -1:
+            return r'$-2\pi$'
+        return rf'${2*n}\pi$'
+        # 让主刻度间隔为 2π
+    ax.yaxis.set_major_locator(MultipleLocator(2*np.pi))
+    
+    ax.yaxis.set_major_formatter(FuncFormatter(_2pi_formatter))
+
+    ax.figure.savefig('../fig/afscan/recovery_sidelode_phase.pdf', dpi=300, bbox_inches='tight')
         
 
 

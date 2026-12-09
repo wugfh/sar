@@ -19,7 +19,7 @@ plt.rc("font", family=my_font.get_name())
 plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 14
 
-method = "unrecovered"
+method = "proposed"
 
 
 
@@ -33,7 +33,7 @@ start_100 = 9500
 start_70 = 7300
 start_130 = 9000
 
-scene = "weak"
+scene = "bigscene"
 
 print("Scene: {}".format(scene))
 print("Method: {}".format(method))
@@ -73,14 +73,14 @@ if scene == "point":
     focus = point_scene
 
 if scene == "grass":
-    part = 100
+    part = 70
     path = f"F:\\sar\\fig\\afscan\\focus_all_{part}.mat"
     focus = sio.loadmat(path)['focus_all']
     print(focus.shape)
     if focus.shape[0] < focus.shape[1]:
         focus = focus.T
     data = focus
-    grass_scene = focus[start_130+280:start_130+480, 200:400]
+    grass_scene = focus[7900:8100, 1450:1650]
     # grass_scene = focus[start_130:start_130+1000, :]
     focus = grass_scene
 
@@ -96,12 +96,21 @@ if scene == "car":
     # grass_scene = focus[start_130:start_130+1000, :]
     focus = car_scene
 
-
+if scene == "bigscene":
+    part = 100
+    path = f"F:\\sar\\fig\\afscan\\focus_all_{part}.mat"
+    focus = sio.loadmat(path)['focus_all']
+    print(focus.shape)
+    if focus.shape[0] < focus.shape[1]:
+        focus = focus.T
+    data = focus
+    point_scene = focus[start_100:start_100+1000, :]
+    focus = point_scene
 
 [Na,Nr] = focus.shape
 batch_size = 8
 
-blk_num = 1
+blk_num = 6
 inter = focus.shape[1]//blk_num
 pad_width = 0
 
@@ -116,7 +125,7 @@ if part == 70:
 else:
     max_pos = np.unravel_index(np.argmax(np.abs(data)), data.shape)
 print("max_pos:{}".format(max_pos))
-window = cp.squeeze(data[max_pos[0],  max_pos[1]-focus.shape[1]//2:max_pos[1]+focus.shape[1]//2])
+window = cp.squeeze(data[max_pos[0],  max_pos[1]-focus.shape[1]//(blk_num*2):max_pos[1]+focus.shape[1]//((blk_num*2))])
 # window = cp.squeeze(data[max_pos[0], :])
 window = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(window)))
 window = cp.abs(window)
@@ -163,7 +172,7 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
 
         lam1 = cp.arange(0, M+1)
         lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
-        lam_all = 1
+        lam_all = 1e-1
         if method == "proposed":
             batch_temp = batch_fft.copy()
             for i in (range(3)):
