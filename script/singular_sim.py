@@ -1,15 +1,8 @@
 # -*- coding: utf-8 -*-
-"""
-singular_sim.py —— 全样本统计版
-  1) 读入 focus_all 的所有行，每行作为一次独立实现
-  2) 对每个实现计算 sv_tail(x_true * win) / sv_tail(x_true)
-  3) 对全部实现求均值 + 误差棒（mean ± SEM，画成阴影带）
-  4) 只画天线方向图窗 |P|^2（rect / gauss / kaiser 不再出图）
-"""
 import numpy as np
 import cupy as cp
-import scipy.io as sio
 import matplotlib.pyplot as plt
+import scipy.io as sio
 from matplotlib.lines import Line2D
 from spectrum_recovery import build_annihilating_filter, antenna_pattern_pr
 
@@ -28,57 +21,71 @@ Fs  = 2.5e9
 Tp  = 10e-7
 Kr  = B/Tp
 f0  = 35e9
-Nr0 = 1000                     # 与原脚本一致：最多用前 2000 个采样
-df0 = Fs/Nr0
-freq0 = f0 + (cp.arange(Nr0) - Nr0//2)*df0
 
-UPRATE = 100
-
-# ---- 统计 / 出图设置 ----
-MATCH          = 'ratio'
-REFINE         = True
-N_REAL_MAX     = None          # None = 用 data 里全部行；整数 = 只用前 N_REAL_MAX 行（调试用）
-ERR_MODE       = 'band'        # 'band' : 均值±误差 阴影带 ; 'bar' : 误差棒
-ERR_SCALE      = 'sem'         # 'sem' = std/sqrt(N有效) ; 'std' = 1σ
-ERR_EVERY      = 25            # ERR_MODE='bar' 时的抽样间隔（点数太多否则看不清）
-ERR_ALPHA      = 0.22
-BW_UNIT        = None          # None -> 自动取 df
-DO_CHECK_PRINT = True          # 是否打印 r_ant / 窗参数 / 校验
-
+SIM = True
+TEST_SIZE = 1
 # ==============================================================
-# 1. 数据：一次读入全部样本
+# 1. 数据
 # ==============================================================
-data_path = r"F:\sar\fig\afscan\focus_all_100_single.mat"
-raw = cp.array(sio.loadmat(data_path)["focus_all"])        # (N_real, N_cols)
-rng = cp.random.default_rng(42)
-y_pos = rng.uniform(0, raw.shape[0]-1, 200)
-y_pos = cp.round(y_pos).astype(cp.int64)
-x_start = rng.uniform(0, raw.shape[1]-Nr0-1, 200)
-raw = raw[y_pos, :]
-print("focus_all shape =", raw.shape)
+data_path = "F:\\sar\\fig\\afscan\\focus_all_100_single.mat"
+data   = cp.array(sio.loadmat(data_path)["focus_all"])
+data   = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(data, axes=1), axis=1), axes=1)
+x_true = data[data.shape[0]//2, :]
 
-n_real = raw.shape[0] if N_REAL_MAX is None else int(min(N_REAL_MAX, raw.shape[0]))
+if SIM:
+    n_pts =  50
 
-Nr = int(min(Nr0, raw.shape[1]))
-Tr = Nr/Fs
+    # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
+    sample_size = 3000
+    freq_sample = f0 + (cp.arange(sample_size) - sample_size//2)*(Fs/sample_size)
+    freq_sample = cp.tile(freq_sample[None, :], (TEST_SIZE, 1))
+    x_sparse = cp.zeros(sample_size, dtype=complex)
+    W = cp.abs(freq_sample - f0) < B/2
+
+
+
+    match_chirp = True
+    tau = cp.arange(-sample_size/2, sample_size/2)*1/Fs  # time axis [s]
+    raw = cp.zeros((TEST_SIZE, sample_size), dtype=complex)
+    # tau_pts = cp.random.normal(-sample_size/Fs/2, sample_size/Fs/2, (TEST_SIZE, n_pts))
+    tau_pts = cp.linspace(-sample_size/Fs/2, sample_size/Fs/2, n_pts)
+    tau_pts = cp.tile(tau_pts[None, :], (TEST_SIZE, 1))
+    # amp_pts = cp.random.normal(10, 10, (TEST_SIZE, n_pts))
+    # amp_pts = 10**(amp_pts/20)
+    amp_pts = cp.ones((TEST_SIZE, n_pts))
+    for k in (range(n_pts)):
+        raw += amp_pts[:, k][:, None] * cp.exp(-1j * 2 * cp.pi * freq_sample * tau_pts[:, k][:, None])*W
+
+
+    raw = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(raw, axes=1), axis=1), axes=1)  # (n_real, Nr0)
+
+    x_true = raw[0, :]
+
+Nr = x_true.shape[0]
 df = Fs/Nr
 freq = f0 + (cp.arange(Nr) - Nr//2)*df
-if BW_UNIT is None:
-    BW_UNIT = df
 
-# 每一行做一次快时间 FFT（与原来的 fftshift(fft(fftshift(data))) 完全等价），
-# 然后取前 Nr 个频点
-X_all = cp.fft.fftshift(
-            cp.fft.fft(cp.fft.fftshift(raw[:n_real], axes=1), axis=1),
-            axes=1)                                # (n_real, Nr)
-print(f"使用 {n_real} 个实现, 每行 {Nr} 个频点")
+Nr = x_true.shape[0]
+Tr   = Nr/Fs
+df   = Fs/Nr
+freq = f0 + (cp.arange(Nr) - Nr//2)*df
 
+UPRATE  = 100
 N_up    = Nr*UPRATE
-freq_up = f0 + (cp.arange(N_up) - N_up//2)*df              # 与原脚本一致：间距仍是 df
+freq_up = f0 + (cp.arange(N_up) - N_up//2)*df      # 间距仍为 df
 DT_UP   = 1.0/(UPRATE*Fs)
 
+# ---- 出图设置 ----
+WINDOWS      = ('rect', 'gauss', 'kaiser', 'antenna')  # 每种窗一张图；需要的话加上 'antenna'
+MATCH        = 'ratio'   # 'ratio': 与天线方向图相同 B_t/B_w ; 'Bw': 相同 3dB 带宽
+REFINE       = True      # 二分法数值修正窗参数
+PLOT_ANT_REF = False     # True: 每张图上浅浅地叠加天线方向图作参考
+BW_UNIT      = df        # 若要与旧图完全一致(疑似 bug)，改为 Fs/N_up
+
+
+
 # ==============================================================
-# 2. 分辨率度量 / 窗参数反解（只与 N_ele 有关，与实现无关）
+# 2. 窗函数 / 分辨率度量 / 参数反解
 # ==============================================================
 try:
     from cupyx.scipy.special import i0 as _i0
@@ -109,7 +116,7 @@ def n3db(spec):
     idx = int(cp.argmax(a))
     m   = cp.asnumpy(a > 1.0/np.sqrt(2.0))
     lo = hi = idx
-    while lo > 0        and m[lo-1]: lo -= 1
+    while lo > 0       and m[lo-1]: lo -= 1
     while hi < m.size-1 and m[hi+1]: hi += 1
     return float(hi - lo + 1)
 
@@ -118,7 +125,7 @@ def bw3db_shape(spec, df_grid):
     idx = int(cp.argmax(s))
     m   = cp.asnumpy(s >= 1.0/np.sqrt(2.0))
     lo = hi = idx
-    while lo > 0        and m[lo-1]: lo -= 1
+    while lo > 0       and m[lo-1]: lo -= 1
     while hi < m.size-1 and m[hi+1]: hi += 1
     return float(hi - lo + 1)*df_grid
 
@@ -132,7 +139,8 @@ def _bisect(fun, target, lo, hi, increasing=True, n=24):
     return 0.5*(lo + hi)
 
 def design_windows(r_ant, Bw, n_ref):
-    """给定分辨率退化比 r_ant，反解 (sigma_f, beta_k) —— 现在仅用于打印校验"""
+    """给定分辨率退化比 r_ant，反解 (sigma_f, beta_k)"""
+    # ---------- 高斯：sigma_f = 0.299*B/r ----------
     if MATCH == 'ratio':
         s0 = 0.299*B/r_ant
         if REFINE:
@@ -141,8 +149,9 @@ def design_windows(r_ant, Bw, n_ref):
         else:
             sigma_f = s0
     else:
-        sigma_f = Bw/(2*np.sqrt(np.log(2)))
+        sigma_f = Bw/(2*np.sqrt(np.log(2)))           # 与天线相同的 3dB 带宽
 
+    # ---------- Kaiser：beta ≈ 2.8 r^2 作初值 ----------
     if MATCH == 'ratio':
         b0  = 2.8*r_ant**2
         fun = lambda b: n3db(kaiser_spec(freq_up, f0, b, B/2))/n_ref
@@ -163,127 +172,117 @@ def make_win(kind, f, Bw, sigma_f, beta_k, P2_c):
     raise ValueError(kind)
 
 def sv_tail(y):
-    """奇异值累积曲线：sum(S) - cumsum(S)，S 为线性功率"""
+    """与原脚本一致的奇异值累积曲线"""
     _, S = build_annihilating_filter(y, Nr//2, 0)
-    S = 10**(S/10)
-    return cp.sum(S) - cp.cumsum(S)
+    # S = 10**(S/10)
+    # return cp.asnumpy(cp.sum(S) - cp.cumsum(S))
+    return S.get()
 
 # ==============================================================
-# 3. 预计算每个 N_ele 的天线窗（与实现无关，只算一次）
+# 3. 每种窗一张图（线型/颜色与 N_ele 一一绑定，跨图完全一致）
 # ==============================================================
+WNAME = {'rect'   : r'Rectangular window ($B_w$)',
+         'gauss'  : 'Gaussian window',
+         'kaiser' : 'Kaiser window',
+         'antenna': r'Antenna pattern $|P|^2$'}
+
+def new_ax(title):
+    fig = plt.figure(figsize=(8, 4))
+    ax  = fig.gca()
+    ax.tick_params(axis='both', which='major', labelsize=12, direction='in', length=6, width=1)
+    ax.tick_params(axis='both', which='minor', labelsize=12, direction='in', length=3, width=1)
+    ax.minorticks_on()
+    # ax.set_title(title, fontsize=13)
+    return fig, ax
+
+figs = {k: new_ax(WNAME[k]) for k in WINDOWS}
+
 max_ele, step, start = 49, 12, 12
 N_ele_list = list(range(start, max_ele, step))
 
+# ---- 关键：N_ele -> (color, ls, lw) 的唯一映射表，所有图共用 ----
 _LS = ['-', '--', '-.', ':', (0, (5, 1, 1, 1, 1, 1)), (0, (3, 1, 1, 1, 1, 1, 1, 1))]
+# _CL = plt.cm.jet(np.linspace(0.9, 0.1, len(N_ele_list)))
+
 _CL = ["#0072B2", "#E69F00", "#009E73", "#CC79A7"]
 STYLE = {n: dict(color=_CL[j], ls=_LS[j % len(_LS)], lw=1.5)
          for j, n in enumerate(N_ele_list)}
 
-n_ref = n3db(rect_spec(freq_up, f0, B))       # 与 N_ele、实现都无关，只算一次
+n_ref = n3db(rect_spec(freq_up, f0, B))    # 与 N_ele 无关，只算一次
+S_xt  = sv_tail(x_true)                    # 未加窗的 X
+RATIO = {}                                 # 记录每个 N_ele 的 B_t/B_w，供图例使用
 
-WINS  = {}                                    # N_ele -> 粗网格窗（天线方向图）
-RATIO = {}                                    # N_ele -> B_t/B_w（图例用）
+for i_ele, N_ele in enumerate(N_ele_list):
+    st = STYLE[N_ele]                      # <<< 线型/颜色只从这里取
 
-for N_ele in N_ele_list:
+    # ---------------- 天线方向图 ----------------
     a        = 0.004871409163516
     lambda_  = c0/f0
     lambda_g = lambda_/np.sqrt(1 - (lambda_/(2*a))**2)
     d        = lambda_g/2 + (2/3.717054305989132)*lambda_g
 
-    # 高分辨网格：只用来量分辨率
     P2_up = cp.abs(antenna_pattern_pr(freq_up, phi-beta, a, d, N_ele))**2
     P2_up = P2_up*(cp.abs(freq_up - f0) < B/2)
     P2_up = P2_up/cp.max(P2_up)
-    r_ant    = n3db(P2_up)/n_ref
-    Bw       = float(cp.sum(P2_up > 0.5))*BW_UNIT
+
+    n_ant = n3db(P2_up)
+    r_ant = n_ant/n_ref                      # = B_t/B_w
+    Bw    = float(cp.sum(P2_up > 0.5))*BW_UNIT
     RATIO[N_ele] = r_ant
 
-    # 粗网格：真正用来加窗
+    # ---------------- 反解窗参数 ----------------
+    sigma_f, beta_k = design_windows(r_ant, Bw, n_ref)
+
+    # ---------------- 校验 ----------------
+    chk = {k: n3db(make_win(k, freq_up, Bw, sigma_f, beta_k, P2_up))/n_ref
+           for k in ('rect', 'gauss', 'kaiser')}
+    print(f"[N={N_ele}] r_ant={r_ant:.3f}  Bw={Bw/1e6:.0f}MHz  "
+          f"sigma_f={sigma_f/1e6:.1f}MHz  beta={beta_k:.3f}  "
+          f"check: " + "  ".join(f"{k}={v:.3f}" for k, v in chk.items()))
+
+    # ---------------- 粗网格窗 + 画到各自的图 ----------------
     P2_c = cp.abs(antenna_pattern_pr(freq, phi-beta, a, d, N_ele))**2
     P2_c = P2_c*(cp.abs(freq - f0) < B/2)
     P2_c = P2_c/cp.max(P2_c)
-    WINS[N_ele] = P2_c
 
-    if DO_CHECK_PRINT:
-        sigma_f, beta_k = design_windows(r_ant, Bw, n_ref)
-        chk = {k: n3db(make_win(k, freq_up, Bw, sigma_f, beta_k, P2_up))/n_ref
-               for k in ('rect', 'gauss', 'kaiser')}
-        print(f"[N={N_ele}] r_ant={r_ant:.3f}  Bw={Bw/1e6:.0f}MHz  "
-              f"sigma_f={sigma_f/1e6:.1f}MHz  beta={beta_k:.3f}  "
-              f"check: " + "  ".join(f"{k}={v:.3f}" for k, v in chk.items()))
+    for kind in WINDOWS:
+        win = make_win(kind, freq, Bw, sigma_f, beta_k, P2_c)
+        figs[kind][1].plot(sv_tail(x_true*win),
+                           color=st['color'], ls=st['ls'], lw=st['lw'],
+                           label=f"Y, $B_t/B_w = {r_ant:.2f}$")
 
-# ==============================================================
-# 4. 遍历所有实现，累计 ratio 曲线
-# ==============================================================
-curves = {n: [] for n in N_ele_list}          # N_ele -> [n_real, L]
-
-for i in range(n_real):
-    x_true = X_all[i, x_start[i]:x_start[i]+Nr]                 
-    S_xt   = sv_tail(x_true)
-    den    = cp.where(S_xt > 0, S_xt, cp.nan)          # 尾部最后一点 S_xt=0 -> NaN，统计时自动忽略
-    for N_ele in N_ele_list:
-        curves[N_ele].append(cp.asnumpy(sv_tail(x_true*WINS[N_ele])/den))
-    if (i+1) % 10 == 0 or i == n_real-1:
-        print(f"  realization {i+1}/{n_real} done")
-
-# 堆叠 + 统计
-STACK = {}
-MEAN, ERR = {}, {}
-for N_ele in N_ele_list:
-    A = np.vstack(curves[N_ele])                        # (n_real, L)
-    STACK[N_ele] = A
-    MEAN[N_ele]  = np.nanmean(A, axis=0)
-    n_valid      = np.sum(np.isfinite(A), axis=0)
-    if ERR_SCALE == 'std':
-        MEAN_ERR = np.nanstd(A, axis=0, ddof=1)
-    else:                                               # SEM
-        MEAN_ERR = np.nanstd(A, axis=0, ddof=1)/np.sqrt(np.maximum(n_valid, 1))
-    ERR[N_ele] = MEAN_ERR
-
-L   = MEAN[N_ele_list[0]].shape[0]
-IDX = np.arange(L)
+    if PLOT_ANT_REF:                          # 浅灰参考线，不参与图例、不影响主曲线颜色
+        for kind in WINDOWS:
+            figs[kind][1].plot(sv_tail(x_true*P2_c), color='0.75',
+                               lw=0.8, ls='-', zorder=0)
 
 # ==============================================================
-# 5. 出图：均值 ± 误差（只画天线方向图）
+# 4. 收尾：用同一套 handles 重建图例 —— 三张图的图例完全相同
 # ==============================================================
-fig = plt.figure(figsize=(8, 4))
-ax  = fig.gca()
-ax.tick_params(axis='both', which='major', labelsize=12, direction='in', length=6, width=1)
-ax.tick_params(axis='both', which='minor', labelsize=12, direction='in', length=3, width=1)
-ax.minorticks_on()
+handles = [Line2D([], [], color=STYLE[n]['color'], ls=STYLE[n]['ls'],
+                  lw=STYLE[n]['lw'], label=f"Y, $B_t/B_w = {RATIO[n]:.2f}$")
+           for n in N_ele_list]
+handles.append(Line2D([], [], color='black', lw=2, label=r"X"))
 
-handles = []
-for N_ele in N_ele_list:
-    st = STYLE[N_ele]
-    m, e = MEAN[N_ele], ERR[N_ele]
+for kind, (fig, ax) in figs.items():
+    ax.plot(S_xt, color='black', linewidth=2, zorder=5, label=r"X")  
+    ax.legend(handles=handles, loc="best", fontsize=10)
+    ax.set_xlabel('Singular value index')
+    ax.set_ylabel('Magnitude (dB)')
+    ax.grid(alpha=0.3)
+    ax.set_ylim(bottom=-50, top=0)
+    out = f"../fig/spectrum_recovery/singular_values_{kind}.pdf"
+    fig.tight_layout()
+    fig.savefig(out, dpi=300)
+    print("saved:", out)
 
-    if ERR_MODE == 'band':
-        ax.fill_between(IDX, m-e, m+e, color=st['color'], alpha=ERR_ALPHA,
-                        lw=0, zorder=1)
-
-    ax.plot(IDX, m, color=st['color'], ls=st['ls'], lw=st['lw'], zorder=3)
-
-    if ERR_MODE == 'bar':
-        ax.errorbar(IDX[::ERR_EVERY], m[::ERR_EVERY], yerr=e[::ERR_EVERY],
-                    fmt='none', ecolor=st['color'], elinewidth=0.8,
-                    capsize=0, alpha=0.9, zorder=2)
-
-    handles.append(Line2D([], [], color=st['color'], ls=st['ls'], lw=st['lw'],
-                          label=rf"Y, $B_t/B_w = {RATIO[N_ele]:.2f}$"))
-
-# X 参考：sv_tail(x)/sv_tail(x) ≡ 1
-ax.axhline(1.0, color='black', lw=1.5, zorder=5)
-handles.append(Line2D([], [], color='black', lw=1.5, label=r"X"))
-handles.append(Line2D([], [], color='0.6', lw=6, alpha=ERR_ALPHA,
-                      label=('mean ± SEM' if ERR_SCALE == 'sem' else 'mean ± std')))
-
-ax.set_xlabel('Start of tail sum')
-ax.set_ylabel(r'The ratio of normalized tail sum')
-ax.grid(alpha=0.3)
-# ax.set_ylim(bottom=0.0)          # 需要固定纵轴范围时打开
+_, S = build_annihilating_filter(x_true, Nr//2, 0)
+ax.plot(S.get(), color='black', linewidth=2, zorder=5)      # X 不写 label，图例用 handles
 ax.legend(handles=handles, loc="best", fontsize=10)
-
-out = "../fig/spectrum_recovery/singular_values_mean_antenna.pdf"
-fig.savefig(out, dpi=300, bbox_inches='tight')
+ax.set_xlabel('Singular value index')
+ax.set_ylabel('Magnitude')
+ax.grid(alpha=0.3)
+ax.set_ylim(bottom=-50, top=0)
+out = f"../fig/spectrum_recovery/singular_values.pdf"
+fig.savefig(out, dpi=300)
 print("saved:", out)
-plt.show()

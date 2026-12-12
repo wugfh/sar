@@ -382,19 +382,20 @@ if __name__ == "__main__":
     rng = cp.random.default_rng(42)
 
     # 4.2  Point targets  (sinusoids in frequency domain)
-    n_pts =  3
+    n_pts =  3000
     # tau_pts = cp.linspace(-Nr/Fs/3, Nr/Fs/3, n_pts)  
-    tau_pts = cp.array([-6/B, 0, 8/B])
+    # tau_pts = cp.array([-6/B, 0, 8/B])
     tau = cp.arange(-Nr/2, Nr/2)*1/Fs  # time axis [s]
     Kr = B / Tp
-    # tau_pts = cp.random.normal(-Nr/Fs/2, Nr/Fs/2, n_pts)
+    tau_pts = cp.random.uniform(-Nr/Fs/4, Nr/Fs/4, n_pts)
     tau_pts = cp.sort(tau_pts)
-    # amp_pts = cp.zeros(n_pts)
-    # amp_pts[0:n_pts//3] = cp.random.normal(10, 15, n_pts//3)
-    # amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
-    # amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
-    # amp_pts = 10**(amp_pts/20)
-    amp_pts = 100*cp.array([0.5, 1, 0.5])
+    amp_pts = cp.zeros(n_pts)
+    amp_pts[0:n_pts//3] = cp.random.normal(10, 15, n_pts//3)
+    amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
+    amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
+    amp_pts = 10**(amp_pts/20)
+    # amp_pts = 100*cp.array([0.5, 1, 0.5])
+    # amp_pts = cp.ones(n_pts)
     # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
     x_sparse = cp.zeros(Nr, dtype=complex)
     W = cp.abs(freq - f0) < B/2
@@ -425,7 +426,7 @@ if __name__ == "__main__":
     x_true = x_true * W
     x_clean = x_true
 
-    SNR_dB = 40 if real_data else 25
+    SNR_dB = 40 if real_data else 40
 
     y_clean_f = P2 * x_true
     x_clean_f = x_clean.copy()
@@ -533,7 +534,7 @@ if __name__ == "__main__":
 
     if approximate:
         # lam_all = 5e-3*10**(Sy[0]/10)
-        lam_all = 1e1
+        lam_all = 5e-2
     else:
         lam_all = 1e-7
     F_now = None
@@ -548,14 +549,14 @@ if __name__ == "__main__":
     time_list_pcg = []
     time_list_fastpcg = []
     x_fastpcg = None
-    while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-2:
+    while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
         start = time.time()
         
         x_pre = xt
         xt = xt/cp.sqrt(cp.sum(cp.abs(xt)**2))*cp.sqrt(cp.sum(cp.abs(y)**2))
         hy, S = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt, return_raw=True)
         print("y:{}, x:{}".format(Sy[0], S[0]))
-        lam_use = lam_all / 10**(S[0]/10)
+        lam_use = lam_all
 
         end = time.time()
 
