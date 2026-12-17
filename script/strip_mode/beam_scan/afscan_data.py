@@ -433,7 +433,7 @@ def plot_raw_sig(sig):
     plt.colorbar()
     plt.savefig("../../../fig/afscan/echo_sig_tau_feta.png", dpi=300)
 
-def process(prefix, example_tag):
+def process(prefix, example_tag, start):
     param_path = f"{prefix}{example_tag}_param.mat"
     data_path = f"{prefix}{example_tag}_sig.mat"
     afscan = AFScanData(param_path, data_path)
@@ -444,7 +444,8 @@ def process(prefix, example_tag):
     mono_resample_flag = False
 
     focus_all = []
-    start = 7000
+    shift = -200
+    start = start+shift
     for i in range(int(cnt)):
         image_start = int(start)
         print("processing image part: {}-{}".format(image_start, image_start+process_len))
@@ -530,20 +531,13 @@ def process(prefix, example_tag):
     # gc.collect()
     focus_all = np.concatenate(focus_all, axis=1)
 
-    sio.savemat(f"../../../fig/afscan/{example_tag}_focus_all_{start//100}.mat", {"focus_all": focus_all})
+    sio.savemat(f"../../../fig/fscan_focus/{example_tag}_focus_all_{start//100}.mat", {"focus_all": focus_all})
 
-    tif_path = f"../../../fig/afscan/{example_tag}_part_focus_{start//100}.tif"
+    tif_path = f"../../../fig/fscan_focus/{example_tag}_part_focus_{start//100}.tif"
     image_abs = np.abs(focus_all)
     image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
     iio.imwrite(tif_path, image_norm)
 
-    kaiser_win = np.kaiser(focus_all.shape[1], beta=5)
-    focus_all = np.fft.fftshift(np.fft.fft(np.fft.fftshift(np.array(focus_all), axes=1), axis=1), axes=1)
-    focus_all = focus_all*kaiser_win[np.newaxis, :]
-    focus_all = np.fft.ifftshift(np.fft.ifft(np.fft.ifftshift(focus_all, axes=1), axis=1), axes=1)
-    image_abs = np.abs(focus_all)
-    image_norm = (image_abs / image_abs.max() * 65535).astype(np.uint16)
-    iio.imwrite(f"../../../fig/afscan/{example_tag}_par_focus_super_kaiser_{start//100}.tif", image_norm)
 
 
     # dot_estimate = DotEstimator(10, afscan.c, afscan.Vr, afscan.PRF, afscan.Fr, "../../../fig/afscan/")
@@ -552,9 +546,10 @@ def process(prefix, example_tag):
 if __name__ == "__main__":
     cp.cuda.Device(0).use()
     prefix = "F:/sar/data/2024_4_fs_data/"
-    for i in range(6,7):
+    for i in range(3,5):
         example_tag = f'example_10_part{i}'
-        p = Process(target=process, args=(prefix, example_tag))
-        p.start()
-        p.join()
+        for start in [7000, 10000, 13000]:
+            p = Process(target=process, args=(prefix, example_tag, start))
+            p.start()
+            p.join()
     

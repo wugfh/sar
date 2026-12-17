@@ -22,11 +22,11 @@ Tp  = 10e-7
 Kr  = B/Tp
 f0  = 35e9
 
-SIM = True
+SIM = False
 TEST_SIZE = 1
-# ==============================================================
-# 1. 数据
-# ==============================================================
+# # ==============================================================
+# # 1. 数据
+# # ==============================================================
 data_path = "F:\\sar\\fig\\afscan\\focus_all_100_single.mat"
 data   = cp.array(sio.loadmat(data_path)["focus_all"])
 data   = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(data, axes=1), axis=1), axes=1)
@@ -40,7 +40,7 @@ if SIM:
     freq_sample = f0 + (cp.arange(sample_size) - sample_size//2)*(Fs/sample_size)
     freq_sample = cp.tile(freq_sample[None, :], (TEST_SIZE, 1))
     x_sparse = cp.zeros(sample_size, dtype=complex)
-    W = cp.abs(freq_sample - f0) < B/2
+    W = cp.abs(freq_sample - f0) < Fs/2
 
 
 
@@ -48,16 +48,13 @@ if SIM:
     tau = cp.arange(-sample_size/2, sample_size/2)*1/Fs  # time axis [s]
     raw = cp.zeros((TEST_SIZE, sample_size), dtype=complex)
     # tau_pts = cp.random.normal(-sample_size/Fs/2, sample_size/Fs/2, (TEST_SIZE, n_pts))
-    tau_pts = cp.linspace(-sample_size/Fs/2, sample_size/Fs/2, n_pts)
+    tau_pts = cp.linspace(-sample_size/Fs/3, sample_size/Fs/3, n_pts)
     tau_pts = cp.tile(tau_pts[None, :], (TEST_SIZE, 1))
     # amp_pts = cp.random.normal(10, 10, (TEST_SIZE, n_pts))
     # amp_pts = 10**(amp_pts/20)
     amp_pts = cp.ones((TEST_SIZE, n_pts))
     for k in (range(n_pts)):
         raw += amp_pts[:, k][:, None] * cp.exp(-1j * 2 * cp.pi * freq_sample * tau_pts[:, k][:, None])*W
-
-
-    raw = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(raw, axes=1), axis=1), axes=1)  # (n_real, Nr0)
 
     x_true = raw[0, :]
 
@@ -72,11 +69,11 @@ freq = f0 + (cp.arange(Nr) - Nr//2)*df
 
 UPRATE  = 100
 N_up    = Nr*UPRATE
-freq_up = f0 + (cp.arange(N_up) - N_up//2)*df      # 间距仍为 df
+freq_up = f0 + (cp.arange(N_up) - N_up//2)*df/UPRATE      # 间距仍为 df
 DT_UP   = 1.0/(UPRATE*Fs)
 
 # ---- 出图设置 ----
-WINDOWS      = ('rect', 'gauss', 'kaiser', 'antenna')  # 每种窗一张图；需要的话加上 'antenna'
+WINDOWS      = ('rect', 'antenna')  # 每种窗一张图；需要的话加上 'antenna'
 MATCH        = 'ratio'   # 'ratio': 与天线方向图相同 B_t/B_w ; 'Bw': 相同 3dB 带宽
 REFINE       = True      # 二分法数值修正窗参数
 PLOT_ANT_REF = False     # True: 每张图上浅浅地叠加天线方向图作参考
@@ -174,7 +171,7 @@ def make_win(kind, f, Bw, sigma_f, beta_k, P2_c):
 def sv_tail(y):
     """与原脚本一致的奇异值累积曲线"""
     _, S = build_annihilating_filter(y, Nr//2, 0)
-    # S = 10**(S/10)
+    # S = 10**(S/20)
     # return cp.asnumpy(cp.sum(S) - cp.cumsum(S))
     return S.get()
 
@@ -182,8 +179,6 @@ def sv_tail(y):
 # 3. 每种窗一张图（线型/颜色与 N_ele 一一绑定，跨图完全一致）
 # ==============================================================
 WNAME = {'rect'   : r'Rectangular window ($B_w$)',
-         'gauss'  : 'Gaussian window',
-         'kaiser' : 'Kaiser window',
          'antenna': r'Antenna pattern $|P|^2$'}
 
 def new_ax(title):
@@ -222,34 +217,45 @@ for i_ele, N_ele in enumerate(N_ele_list):
     d        = lambda_g/2 + (2/3.717054305989132)*lambda_g
 
     P2_up = cp.abs(antenna_pattern_pr(freq_up, phi-beta, a, d, N_ele))**2
-    P2_up = P2_up*(cp.abs(freq_up - f0) < B/2)
+    P2_up = cp.abs(P2_up)*(cp.abs(freq_up - f0) < Fs/2)
     P2_up = P2_up/cp.max(P2_up)
 
-    n_ant = n3db(P2_up)
-    r_ant = n_ant/n_ref                      # = B_t/B_w
-    Bw    = float(cp.sum(P2_up > 0.5))*BW_UNIT
+    Bw = bw3db_shape(P2_up, df/UPRATE)                 # 天线方向图的 3dB 带宽
+    r_ant = B/Bw
+  
     RATIO[N_ele] = r_ant
+    print(f"[N={N_ele}] r_ant={r_ant:.3f}  Bw={Bw/1e6:.1f}MHz  B/Bw={B/Bw:.3f}")
 
-    # ---------------- 反解窗参数 ----------------
-    sigma_f, beta_k = design_windows(r_ant, Bw, n_ref)
+    # # ---------------- 反解窗参数 ----------------
+    # sigma_f, beta_k = design_windows(r_ant, Bw, n_ref)
 
-    # ---------------- 校验 ----------------
-    chk = {k: n3db(make_win(k, freq_up, Bw, sigma_f, beta_k, P2_up))/n_ref
-           for k in ('rect', 'gauss', 'kaiser')}
-    print(f"[N={N_ele}] r_ant={r_ant:.3f}  Bw={Bw/1e6:.0f}MHz  "
-          f"sigma_f={sigma_f/1e6:.1f}MHz  beta={beta_k:.3f}  "
-          f"check: " + "  ".join(f"{k}={v:.3f}" for k, v in chk.items()))
+    # # ---------------- 校验 ----------------
+    # chk = {k: n3db(make_win(k, freq_up, Bw, sigma_f, beta_k, P2_up))/n_ref
+    #        for k in ('rect', 'gauss', 'kaiser')}
+    # print(f"[N={N_ele}] r_ant={r_ant:.3f}  "
+    #       f"sigma_f={sigma_f/1e6:.1f}MHz  beta={beta_k:.3f}  "
+    #       f"check: " + "  ".join(f"{k}={v:.3f}" for k, v in chk.items()))
 
     # ---------------- 粗网格窗 + 画到各自的图 ----------------
     P2_c = cp.abs(antenna_pattern_pr(freq, phi-beta, a, d, N_ele))**2
-    P2_c = P2_c*(cp.abs(freq - f0) < B/2)
+    # P2_c = P2_c*(cp.abs(freq - f0) < B/2)
     P2_c = P2_c/cp.max(P2_c)
 
     for kind in WINDOWS:
-        win = make_win(kind, freq, Bw, sigma_f, beta_k, P2_c)
-        figs[kind][1].plot(sv_tail(x_true*win),
+        win = make_win(kind, freq, Bw, 0, 0, P2_c)
+        s = sv_tail(x_true*win)
+        # x = np.arange(len(s))
+        # a,b = np.polyfit(x[:int(np.floor(n_pts*r_ant/2))], s[:int(np.floor(n_pts*r_ant/2))], 1)
+        # linear_fit = a*x + b
+        # linear_fit[linear_fit < 0] = 0
+        # figs[kind][1].plot(linear_fit,
+        #             color=st['color'], ls=st['ls'], lw=st['lw'],
+        #             label=f"Y, $B_t/B_w = {r_ant:.2f}$", alpha=0.5, zorder=0)
+        figs[kind][1].plot(s,
                            color=st['color'], ls=st['ls'], lw=st['lw'],
                            label=f"Y, $B_t/B_w = {r_ant:.2f}$")
+
+        
 
     if PLOT_ANT_REF:                          # 浅灰参考线，不参与图例、不影响主曲线颜色
         for kind in WINDOWS:
@@ -260,7 +266,7 @@ for i_ele, N_ele in enumerate(N_ele_list):
 # 4. 收尾：用同一套 handles 重建图例 —— 三张图的图例完全相同
 # ==============================================================
 handles = [Line2D([], [], color=STYLE[n]['color'], ls=STYLE[n]['ls'],
-                  lw=STYLE[n]['lw'], label=f"Y, $B_t/B_w = {RATIO[n]:.2f}$")
+                  lw=STYLE[n]['lw'], label=f"Y, $N = {RATIO[n]:.1f}$")
            for n in N_ele_list]
 handles.append(Line2D([], [], color='black', lw=2, label=r"X"))
 
@@ -268,9 +274,10 @@ for kind, (fig, ax) in figs.items():
     ax.plot(S_xt, color='black', linewidth=2, zorder=5, label=r"X")  
     ax.legend(handles=handles, loc="best", fontsize=10)
     ax.set_xlabel('Singular value index')
-    ax.set_ylabel('Magnitude (dB)')
+    ax.set_ylabel('Magnitude')
     ax.grid(alpha=0.3)
     ax.set_ylim(bottom=-50, top=0)
+    # ax.axhline(y=-13, color='0.5', ls='--', lw=1, zorder=0)
     out = f"../fig/spectrum_recovery/singular_values_{kind}.pdf"
     fig.tight_layout()
     fig.savefig(out, dpi=300)

@@ -9,6 +9,7 @@ import cupy as cp
 import scipy.io as sio
 from scipy.ndimage import gaussian_filter1d, uniform_filter1d
 from scipy import ndimage as ndi
+import pandas as pd
 
 def compute_image_entropy(image_path: str, bins: int = 256) -> float:
     """
@@ -70,10 +71,9 @@ def compute_rgb_entropy(image_path: str, bins: int = 256) -> dict:
     entropies["average"] = np.mean(list(entropies.values()))
     return entropies
 
-def compute_enl(image_path, area: tuple = (400, 500, 1850, 2000)):
-    img = sio.loadmat(image_path)['focus']
+def compute_enl(image_path):
+    img = cv2.imread(image_path, cv2.IMREAD_GRAYSCALE)
     img = np.abs(img)
-    img = img[area[0]:area[1], area[2]:area[3]]
     u = img.mean()
     sigma = img.var(ddof=1)
     enl = (u**2) / (sigma)
@@ -156,30 +156,38 @@ def gradient_sharpness(path, mode='normalized', sigma=0.0, eps=1e-12):
 
 
 if __name__ == "__main__":
-    path = "F:/sar/doc/Manuscript/signal on fsar/measured"
+    path = "F:/sar/doc/Manuscript/signal on fsar/measured/measure_compare_tif"
     scene = ["100_point", "130_grass", "100_weak", "70_car"]
-    method = ["proposed", "unrecovered", "tv", "l1"]
-    for s in scene:
+    method = ["proposed", "unrecovered", "tv", "l1", "single"]
+
+    
+    data_csv = "F:/sar/doc/Manuscript/signal on fsar/measured/measure_compare/image_relative.csv"
+    data_csv = pd.read_csv(data_csv, header=0)
+    tag_list = data_csv["fscan_tag"].values
+    part_list = data_csv["fscan_part"].values
+    single_tag_list = data_csv["single_tag"].values
+    single_part_list = data_csv["single_part"].values
+
+
+    entropy_array = np.zeros((len(tag_list), len(method)))
+    contrast_array = np.zeros((len(tag_list), len(method)))
+    sharpness_array = np.zeros((len(tag_list), len(method)))
+
+    for i in range(len(tag_list)):
         for m in method:
-            tif_path = f"{path}/par_focus_super_rect_{s}_win_{m}.tif"
-            entropy = compute_image_entropy(tif_path)
-            print(f"Scene: {s}, Method: {m}, Entropy: {entropy:.4f}")
-        print("\n")
+            if m == "single":
+                image_path = f"{path}/par_focus_super_rect_{single_tag_list[i]}_{single_part_list[i]}_win_single.tif"
+            else:
+                image_path = f"{path}/par_focus_super_rect_{tag_list[i]}_{part_list[i]}_win_{m}.tif"
+            print(f"Processing {image_path}...")
+            entropy = compute_image_entropy(image_path)
+            entropy_array[i, method.index(m)] = entropy
+            contrast = cv_contrast(image_path)
+            contrast_array[i, method.index(m)] = contrast
+            sharpness = gradient_sharpness(image_path, mode='normalized', sigma=0.0)
+            sharpness_array[i, method.index(m)] = sharpness
 
-    print("\r\n")
+    pd.DataFrame(entropy_array, columns=method).to_csv(f"{path}/entropy.csv", index=False)
+    pd.DataFrame(contrast_array, columns=method).to_csv(f"{path}/contrast.csv", index=False)
+    pd.DataFrame(sharpness_array, columns=method).to_csv(f"{path}/sharpness.csv", index=False)
 
-    for s in scene:
-        for m in method:
-            tif_path = f"{path}/par_focus_super_rect_{s}_win_{m}.tif"
-            contrast = cv_contrast(tif_path)
-            print(f"Scene: {s}, Method: {m}, Contrast: {contrast:.4f}")
-        print("\n")
-
-    print("\r\n")
-
-    for s in scene:
-        for m in method:
-            tif_path = f"{path}/par_focus_super_rect_{s}_win_{m}.tif"
-            sharpness = gradient_sharpness(tif_path, mode='normalized', sigma=0.0)
-            print(f"Scene: {s}, Method: {m}, Sharpness: {sharpness:.4f}")
-        print("\n")

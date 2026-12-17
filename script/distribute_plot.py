@@ -14,7 +14,7 @@ COLOR = {"Alg 2": "#D55E00", "Alg 1": "#E69F00", r"$\ell_1$": "#0072B2",
 LW    = {"Alg 1": 2.2, "Alg 2": 2.2, r"$\ell_1$": 1.4, "TV": 1.4, "Y": 1.2}
 LS    = {"Alg 2": "-",  "Alg 1": "--", r"$\ell_1$": "--", "TV": "-.", "Y": (0, (1, 2))}
 # 绘制顺序：先画"最不重要"的，本文方法最后画 → 永远在最上层
-DEG = [r"Bt/Bw=2.3", r"Bt/Bw=3.9", r"Bt/Bw=5.9", r"Bt/Bw=7.6"]
+DEG = [r"Bt/Bw=4.1", r"Bt/Bw=8.3", r"Bt/Bw=12.5", r"Bt/Bw=16.6"]
 snr = np.array([5, 10, 15, 20, 25, 30])
 fig, axes = plt.subplots(1, 4, figsize=(13, 3.4), sharex=True, sharey=True)
 
@@ -27,7 +27,7 @@ N_ele = [12, 24, 36, 48]
 
 res = {}
 
-metric = mertics[2]
+metric = mertics[1]
 ylabel = matric_labels[mertics.index(metric)]
 
 csv_col = ["proposed_ac", "proposed", "l1", "tv", "y"]

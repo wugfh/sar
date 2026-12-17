@@ -18,7 +18,7 @@ plt.rcParams['axes.labelweight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 14
 
 
-method = "proposed"
+method = "tv"
 
 ERROR_LAMBDA = True
 
@@ -32,7 +32,8 @@ start_100 = 9500
 start_70 = 7300
 start_130 = 9000
 
-scene = "weak"
+scene = "compare"
+pad_scene = 20
 
 print("Scene: {}".format(scene))
 print("Method: {}".format(method))
@@ -106,6 +107,19 @@ if scene == "bigscene":
     point_scene = focus[start_100:start_100+1000, :]
     focus = point_scene
 
+if scene == "compare":
+    part = 100
+    path = f"F:\\sar\\fig\\afscan\\focus_all_{part}.mat"
+    focus = sio.loadmat(path)['focus_all']
+    print(focus.shape)
+    if focus.shape[0] < focus.shape[1]:
+        focus = focus.T
+    data = focus
+    fscan_area = (421-100, 621-100, 291, 491)
+    point_scene = focus[start_100+fscan_area[0]:start_100+fscan_area[1], fscan_area[2]-pad_scene:fscan_area[3]+pad_scene]
+    focus = point_scene
+
+
 [Na,Nr] = focus.shape
 batch_size = 8
 
@@ -146,7 +160,7 @@ for i in range(window_num):
     window = cp.squeeze(data[max_pos[0],  max_pos[1]-focus.shape[1]//(blk_num*2):max_pos[1]+focus.shape[1]//((blk_num*2))])
     # window = cp.squeeze(data[max_pos[0], :])
     window = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(window)))
-    window = cp.convolve(window, cp.hanning(10), mode='same')
+    # window = cp.convolve(window, cp.hanning(10), mode='same')
     window_all += cp.abs(window)/cp.max(cp.abs(window))
 
 window_all = cp.abs(window_all)/window_num
@@ -195,9 +209,7 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
 
         lam1 = cp.arange(0, M+1)
         lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
-        lam_all = 1e-1
-        if ERROR_LAMBDA:
-            lam_all = 1e-1
+        lam_all = 1e1
         if method == "proposed":
             batch_temp = batch_fft.copy()
             for i in (range(3)):
@@ -208,9 +220,7 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
         if method == "l1":
             for i in range(batch_size):
                 y = batch_fft[i, :]
-                lam = 1e-3
-                if ERROR_LAMBDA:
-                    lam = 1e-3
+                lam = 1e-5
                 y_ifft = cp.fft.ifft(y)
                 p = cp.fft.ifft(window)
                 x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-7, verbose=False)
@@ -219,9 +229,7 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
         if method == "tv":
             for i in range(batch_size):
                 y = batch_fft[i, :]
-                lam = 1e-3
-                if ERROR_LAMBDA:
-                    lam = 1e-3
+                lam = 1e-5
                 y_ifft = cp.fft.ifft(y)
                 p = cp.fft.ifft(window)
                 x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-7, verbose=False)
@@ -233,13 +241,12 @@ for start in tqdm.tqdm(range(0, Na, batch_size),
         batch_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(batch_fft, axes=1), axis=1), axes=1)
         focus_temp[start:end, inter*blk:inter*(blk+1)] = batch_ifft[:, :].get()
 
-focus = focus_temp
+focus = focus_temp[:, pad_scene:focus_temp.shape[1]-pad_scene]
 
 mat_path = f"../fig/afscan/par_focus_super_{part}_{scene}_win_{method}.mat"
 sio.savemat(mat_path, {"focus": focus})
 
-
-freq = np.arange(-Nr/2, Nr/2, 1) * Fs/Nr
+freq = (np.arange(focus.shape[1])-focus.shape[1]//2)*(Fs/focus.shape[1])
 # rect_win = np.kaiser(Nr, 3)
 rect_win = np.abs(freq) < B/2
 focus_all = np.fft.fftshift(np.fft.fft(np.fft.fftshift(np.array(focus), axes=1), axis=1), axes=1)
