@@ -342,7 +342,6 @@ if __name__ == "__main__":
                     if m == "y":
                         psnr_val = compute_psnr(y, x_true)
                         ssim_val = ssim_1d(y_ifft.get()/np.max(np.abs(y_ifft.get())), x_true_ifft.get()/np.max(np.abs(x_true_ifft.get())))[0]
-                        print("ssim_val:", ssim_val)
                         coherence_val_now = coherence(y_ifft.get(), x_true_ifft.get())
                     elif m == "proposed":
                         psnr_val = compute_psnr(x_af, x_true)
@@ -372,16 +371,32 @@ if __name__ == "__main__":
             ssim_df = pd.DataFrame(ssim.get(), columns=method)
             coherence_df = pd.DataFrame(coherence_val.get(), columns=method)
 
+
+            def merge_overwrite(old_df: pd.DataFrame, new_df: pd.DataFrame) -> pd.DataFrame:
+                """
+                把 new_df 合并进 old_df：
+                - 同名列：用 new_df 的值覆盖（保持该列在 old_df 中的原位置）
+                - 新列  ：追加到末尾
+                """
+                old_df = old_df.reset_index(drop=True).copy()
+                new_df = new_df.reset_index(drop=True)
+                if len(old_df) != len(new_df):
+                    raise ValueError(f"行数不一致: csv={len(old_df)}, new={len(new_df)}")
+                for col in new_df.columns:
+                    # 用 .to_numpy() 避免按 index 对齐带来的 NaN 问题
+                    old_df[col] = new_df[col].to_numpy()
+                return old_df
+
             psnr_csv = pd.read_csv(f"{path}/psnr_results_{SNR_dB}_{N_ele}.csv")
-            psnr_csv = pd.concat([psnr_csv, psnr_df], axis=1)
+            psnr_csv = merge_overwrite(psnr_csv, psnr_df)
             psnr_csv.to_csv(f"{path}/psnr_results_{SNR_dB}_{N_ele}.csv", index=False)
 
             ssim_csv = pd.read_csv(f"{path}/ssim_results_{SNR_dB}_{N_ele}.csv")
-            ssim_csv = pd.concat([ssim_csv, ssim_df], axis=1)
+            ssim_csv = merge_overwrite(ssim_csv, ssim_df)
             ssim_csv.to_csv(f"{path}/ssim_results_{SNR_dB}_{N_ele}.csv", index=False)
 
             coherence_csv = pd.read_csv(f"{path}/coherence_results_{SNR_dB}_{N_ele}.csv")
-            coherence_csv = pd.concat([coherence_csv, coherence_df], axis=1)
+            coherence_csv = merge_overwrite(coherence_csv, coherence_df)
             coherence_csv.to_csv(f"{path}/coherence_results_{SNR_dB}_{N_ele}.csv", index=False)
 
 
