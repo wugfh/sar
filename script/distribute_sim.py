@@ -20,64 +20,10 @@ plt.rcParams['axes.labelsize'] = 18
 warnings.filterwarnings('ignore')
 cp.cuda.Device(0).use()
 
-def test_lam(y, x_true, Puse, W):
-    print("Testing optimal lambda values...")
-    af_lam_list = [1e-3, 1e-2, 1e-1, 1, 1e1]
-    lasso_lam_list = [1e-3, 1e-2, 1e-1, 1, 1e1]
-    tv_lam_list = [1e-3, 1e-2, 1e-1, 1, 1e1]
-
-    psnr_list = []
-
-    for lam_all in af_lam_list:
-        xt = y
-        x_pre = None
-        x_af = None
-        order = y.shape[0]//2-1
-        filter_cnt = order+1
-        lam1 = cp.arange(0, filter_cnt)
-        while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
-            x_pre = xt
-            hy, _ = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt)
-
-            h_pad = cp.zeros((hy.shape[0], Nr), dtype=cp.complex128)
-            h_len = min(hy.shape[1], Nr)
-            h_pad[:, :h_len] = cp.asarray(hy[:, :h_len])
-            hy_fft = cp.fft.fft(h_pad, axis=1)
-            hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
-
-            hy_fft = cp.sqrt(hy_fft)
-            hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
-            hy_relax = cp.fft.ifft(hy_fft)
-
-            x_af = solve_c_based_cg_approximate(y, Puse, hy_relax[None, :], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
-            end = time.time()
-            xt = x_af
-        psnr_list.append(compute_psnr(x_af*W, x_true).get())
-    lam_af = af_lam_list[psnr_list.index(max(psnr_list))]
-    print("psnr_list:", psnr_list)
-    print("Optimal lambda values for AF:", lam_af)
-    
-    psnr_list = []
-    for lam in lasso_lam_list:
-        y_ifft = cp.fft.ifft(y)
-        p = cp.fft.ifft(Puse)
-        x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-7, verbose=False)
-        x = cp.fft.fft(x)
-        psnr_list.append(compute_psnr(x*W, x_true).get())
-    lam_lasso = lasso_lam_list[psnr_list.index(max(psnr_list))]
-    print("psnr_list:", psnr_list)
-    print("Optimal lambda values for LASSO:", lam_lasso)
-
-    psnr_list = []
-    for lam in tv_lam_list:
-        y_ifft = cp.fft.ifft(y)
-        p = cp.fft.ifft(Puse)
-        x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-7, verbose=False)
-        x = cp.fft.fft(x)
-        psnr_list.append(compute_psnr(x*W, x_true).get())
-    lam_tv = tv_lam_list[psnr_list.index(max(psnr_list))]
-    print("psnr_list:", psnr_list)
-    print("Optimal lambda values for TV:", lam_tv)
+def effective_bandwidth(P):
+    """Eq. (3):  Bw = int|W|^2 df / |W_max|^2  (discrete sum, scale invariant)."""
+    p = cp.asnumpy(cp.abs(P))
+    return float(df * np.sum(p ** 2) / np.max(p) ** 2)
 
     return lam_af, lam_lasso, lam_tv
 if __name__ == "__main__":
@@ -110,7 +56,14 @@ if __name__ == "__main__":
     # P2 =  cp.exp(-0.5 * ((ax+shift) / win_len) ** 2)
     # P2 = P2 / cp.sqrt(cp.sum(P2**2)) 
 
-    for N_ele in [48]:
+    data_path = "../fig/afscan/focus_all_100_single.mat"
+
+    data = sio.loadmat(data_path)["focus_all"]
+    data = cp.array(data)
+    data = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(data, axes=1), axis=1), axes=1)
+
+    for N_ele in [12, 24, 36, 48]:
+        WEIGHT = "neg_sqrt"
 
         a = 0.004871409163516
         lambda_ = c0/f0
@@ -123,6 +76,7 @@ if __name__ == "__main__":
         P2 = P2 * W
         P2 = P2/cp.sqrt(cp.sum(P2**2))
 
+        # print("effective bandwidth:", B/effective_bandwidth(P2))
                 
 
         P_dB = 20 * cp.log10(cp.abs(P2) + 1e-30)
@@ -130,16 +84,17 @@ if __name__ == "__main__":
         rng = cp.random.default_rng(42)
 
 
-        match_chirp = False
+
         real_data = True
-        approximate = False
+        approximate = True
         l1_run = False
         tv_run = False
+        proposed_run = False
 
         data_size = 100
 
 
-        method = [ "proposed_ac"]
+        method = ["y"]
 
         
         psnr = cp.zeros((data_size, len(method)))
@@ -151,34 +106,27 @@ if __name__ == "__main__":
             os.makedirs(path)
 
         import tqdm
-        for snr in [30]:
-            for i in tqdm.tqdm(range(data_size), desc=f"Processing SNR={snr} dB, N_ele={N_ele}"):
+        for snr in [5, 10, 15, 20, 25, 30]:
+            for i in tqdm.tqdm(range(data_size), desc=f"Processing SNR={snr} dB, N_ele={N_ele}, WEIGHT={WEIGHT}"):
 
-                if real_data:
-                    data_path = "../fig/afscan/focus_all_100_single.mat"
 
-                    data = sio.loadmat(data_path)["focus_all"]
-                    data = cp.array(data)
-                    y_pos = cp.random.uniform(0, data.shape[0]-1)
-                    x_pos = cp.random.uniform(0, data.shape[1]-Nr)
-                    data = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(data, axes=1), axis=1), axes=1)
-                    # x_true = data[7927, :]
-                    x_true = data[data.shape[0]//2+i*10, x_pos:x_pos+Nr]
+                y_pos = cp.random.uniform(0, data.shape[0]-1)
+                x_pos = cp.random.uniform(0, data.shape[1]-Nr)
+                # x_true = data[7927, :]
+                x_true = cp.squeeze(data[data.shape[0]//2+i*10, x_pos:x_pos+Nr])
+                # x_true = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(x_true)))
                 
                 x_true = x_true * W
                 x_clean = x_true
 
-                SNR_dB = snr if real_data else 25
+                SNR_dB = snr 
 
                 y_clean_f = P2 * x_true
                 x_clean_f = x_clean.copy()
 
-                if match_chirp:
-                    Hm = cp.exp(-1j * cp.pi * (freq - f0) ** 2 / Kr)
-                else:
-                    Hm = None
 
-                y_clean_final = y_clean_f * Hm if Hm is not None else y_clean_f
+
+                y_clean_final = y_clean_f
                 y_clean_t = cp.fft.ifftshift(
                     cp.fft.ifft(cp.fft.ifftshift(y_clean_final))
                 )
@@ -199,14 +147,9 @@ if __name__ == "__main__":
 
                 y = y_clean_f + noise_f
 
-                if match_chirp:
-                    y = y * Hm
-                    x_true = x_true * Hm
-                    y_clean = y_clean_f * Hm
-                    x_clean = x_clean_f * Hm
-                else:
-                    y_clean = y_clean_f
-                    x_clean = x_clean_f
+   
+                y_clean = y_clean_f
+                x_clean = x_clean_f
                 # 最终频域噪声，后面 noise_floor 会用到
                 noise = y - y_clean
 
@@ -235,59 +178,76 @@ if __name__ == "__main__":
                 # Puse = P_x2
                 P_x2 = Puse
                 x2 = solve_c_based_cg(y, P_x2, hy1, lam=lam, eps=1e-4, tol=1e-8)
-
-
-                lam1 = cp.arange(0, filter_cnt)
+                
+                if WEIGHT == "linear":
+                    lam1 = cp.arange(0, filter_cnt)
+                elif WEIGHT == "sqrt":
+                    lam1 = cp.sqrt(cp.arange(0, filter_cnt))
+                elif WEIGHT == "square":
+                    lam1 = cp.arange(0, filter_cnt) ** 2
+                elif WEIGHT == "neg_sqrt":
+                    lam1 = cp.arange(0, filter_cnt) ** (-0.5)
+                elif WEIGHT == "neg_linear":
+                    lam1 = cp.arange(0, filter_cnt) ** (-1)
+                elif WEIGHT == "equal":
+                    lam1 = cp.ones(filter_cnt)
+                lam1[0] = 0
+                if WEIGHT != "equal":
+                    lam1 = cp.cumsum(lam1)
                 lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
 
                 if approximate:
                     lam_all_list = [1e-1, 1e-1, 1e-2, 1e-2, 1e-2, 1e-3]
-                    lam_all = lam_all_list[SNR_dB//5-1] 
                 else:
                     lam_all_list = [1e-4, 1e-5, 1e-5, 1e-6, 1e-6, 1e-6]
-                    lam_all = lam_all_list[SNR_dB//5-1]
-                F_now = None
+
+                if WEIGHT == "linear":
+                    lam_all_list = [1,  1e-1, 1e-1, 1e-2, 1e-2, 1e-3]
+                elif WEIGHT == "sqrt":
+                    lam_all_list = [1,  1e-1, 1e-1, 1e-2, 1e-2, 1e-3]
+                elif WEIGHT == "square":
+                    lam_all_list = [1e1, 1, 1e-1, 1e-1, 1e-2, 1e-3]
+                elif WEIGHT == "neg_sqrt":
+                    lam_all_list = [1e-1, 1e-1, 1e-2, 1e-2, 1e-3, 1e-3]
+                elif WEIGHT == "neg_linear":
+                    lam_all_list = [1e-1, 1e-1, 1e-2, 1e-2, 1e-3, 1e-3]
+                elif WEIGHT == "equal":
+                    lam_all_list = [1e-1, 1e-1, 1e-2, 1e-2, 1e-3, 1e-3]
+                
+                lam_all = lam_all_list[SNR_dB//5-1]
+
                 xt = y
                 x_pre = None
-                psnr_list = []
-                F = []
-                psnr_list.append(compute_psnr(y, x_true).get())
-                # F.append(direct_object(y, y, Puse, lam_all, order, sigma1).get())
-                # F.append(F_pre.get())
-                time_list_svd = []
-                time_list_pcg = []
-                time_list_fastpcg = []
+
                 x_fastpcg = None
-                while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
-                    x_pre = xt
-                    start = time.time()
-                    hy, _ = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt)
-                    end = time.time()
-                    # print("Time taken for SVD: {:.2f} seconds".format(end - start))
-                    time_list_svd.append(end - start)
-                    if approximate:
-                        start = time.time()
-                        h_pad = cp.zeros((hy.shape[0], Nr), dtype=cp.complex128)
-                        h_len = min(hy.shape[1], Nr)
-                        h_pad[:, :h_len] = cp.asarray(hy[:, :h_len])
-                        hy_fft = cp.fft.fft(h_pad, axis=1)
-                        hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
+                x_af = None
+                if proposed_run:
+                    while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
+                        x_pre = xt
 
-                        hy_fft = cp.sqrt(hy_fft)
-                        hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
-                        hy_relax = cp.fft.ifft(hy_fft)
+                        hy, _ = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt)
 
-                        x_af = solve_c_based_cg_approximate(y, Puse, hy_relax[None, :], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
-                        end = time.time()
-                        # print("Time taken for fast PCG: {:.2f} seconds".format(end - start))
-                        time_list_fastpcg.append(end - start)
-                        x_fastpcg = x_af
 
-                    else:
-                        start = time.time()
-                        x_af = solve_c_based_cg(y, Puse, hy, lam=lam_all*lam1, eps=0, tol=1e-8, warm_start=xt)
-                        end = time.time()
-                    xt = x_af
+                        if approximate:
+                            h_pad = cp.zeros((hy.shape[0], Nr), dtype=cp.complex128)
+                            h_len = min(hy.shape[1], Nr)
+                            h_pad[:, :h_len] = cp.asarray(hy[:, :h_len])
+                            hy_fft = cp.fft.fft(h_pad, axis=1)
+                            hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
+
+                            hy_fft = cp.sqrt(hy_fft)
+                            hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
+                            hy_relax = cp.fft.ifft(hy_fft)
+
+                            x_af = solve_c_based_cg_approximate(y, Puse, hy_relax[None, :], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
+                            # print("Time taken for fast PCG: {:.2f} seconds".format(end - start))
+                            x_fastpcg = x_af
+
+                        else:
+                            start = time.time()
+                            x_af = solve_c_based_cg(y, Puse, hy, lam=lam_all*lam1, eps=0, tol=1e-8, warm_start=xt)
+                            end = time.time()
+                        xt = x_af
 
 
                 end_af = time.time()
@@ -345,15 +305,16 @@ if __name__ == "__main__":
                     x = cp.fft.fft(x)
                     x_tv = x
                 end_lasso = time.time()
-
-                x_af = x_af*W
+                if x_af is not None:
+                    x_af = x_af*W
                 if x_lasso is not None:
                     x_lasso = x_lasso*W
                 if x_tv is not None:
                     x_tv = x_tv*W
                 x1 = x2*W
 
-                xaf_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af)))
+                if x_af is not None:
+                    xaf_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af)))
                 if x_lasso is not None:
                     x_lasso_ifft = cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_lasso)))
                 if x_tv is not None:
@@ -380,7 +341,8 @@ if __name__ == "__main__":
                 for m in method:
                     if m == "y":
                         psnr_val = compute_psnr(y, x_true)
-                        ssim_val = ssim_1d(y_ifft.get(), x_true_ifft.get())[0]
+                        ssim_val = ssim_1d(y_ifft.get()/np.max(np.abs(y_ifft.get())), x_true_ifft.get()/np.max(np.abs(x_true_ifft.get())))[0]
+                        print("ssim_val:", ssim_val)
                         coherence_val_now = coherence(y_ifft.get(), x_true_ifft.get())
                     elif m == "proposed":
                         psnr_val = compute_psnr(x_af, x_true)
@@ -398,14 +360,10 @@ if __name__ == "__main__":
                         psnr_val = compute_psnr(x_tv, x_true)
                         ssim_val = ssim_1d(x_tv_ifft.get(), x_true_ifft.get())[0]
                         coherence_val_now = coherence(x_tv_ifft.get(), x_true_ifft.get())
-                    elif m == "proposed_ac":
-                        psnr_val = compute_psnr(x_af, x_true)
-                        # print("x_af PSNR:", psnr_val)
-                        ssim_val = ssim_1d(cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af))).get(), x_true_ifft.get())[0]
-                        coherence_val_now = coherence(cp.fft.ifftshift(cp.fft.ifft(cp.fft.ifftshift(x_af))).get(), x_true_ifft.get())
                     else:
-                        raise ValueError(f"Unknown method: {m}")
-                    
+                        psnr_val = compute_psnr(x_af, x_true)
+                        ssim_val = ssim_1d(xaf_ifft.get(), x_true_ifft.get())[0]
+                        coherence_val_now = coherence(xaf_ifft.get(), x_true_ifft.get())
                     psnr[i, method.index(m)] = psnr_val
                     ssim[i, method.index(m)] = ssim_val
                     coherence_val[i, method.index(m)] = coherence_val_now
@@ -414,22 +372,17 @@ if __name__ == "__main__":
             ssim_df = pd.DataFrame(ssim.get(), columns=method)
             coherence_df = pd.DataFrame(coherence_val.get(), columns=method)
 
-            if approximate:
-                psnr_df.to_csv(f"{path}/psnr_results_{SNR_dB}_{N_ele}.csv", index=False)
-                ssim_df.to_csv(f"{path}/ssim_results_{SNR_dB}_{N_ele}.csv", index=False)
-                coherence_df.to_csv(f"{path}/coherence_results_{SNR_dB}_{N_ele}.csv", index=False)
-            else:
-                psnr_csv = pd.read_csv(f"{path}/psnr_results_{SNR_dB}_{N_ele}.csv")
-                psnr_csv = pd.concat([psnr_csv, psnr_df], axis=1)
-                psnr_csv.to_csv(f"{path}/psnr_results_{SNR_dB}_{N_ele}.csv", index=False)
+            psnr_csv = pd.read_csv(f"{path}/psnr_results_{SNR_dB}_{N_ele}.csv")
+            psnr_csv = pd.concat([psnr_csv, psnr_df], axis=1)
+            psnr_csv.to_csv(f"{path}/psnr_results_{SNR_dB}_{N_ele}.csv", index=False)
 
-                ssim_csv = pd.read_csv(f"{path}/ssim_results_{SNR_dB}_{N_ele}.csv")
-                ssim_csv = pd.concat([ssim_csv, ssim_df], axis=1)
-                ssim_csv.to_csv(f"{path}/ssim_results_{SNR_dB}_{N_ele}.csv", index=False)
+            ssim_csv = pd.read_csv(f"{path}/ssim_results_{SNR_dB}_{N_ele}.csv")
+            ssim_csv = pd.concat([ssim_csv, ssim_df], axis=1)
+            ssim_csv.to_csv(f"{path}/ssim_results_{SNR_dB}_{N_ele}.csv", index=False)
 
-                coherence_csv = pd.read_csv(f"{path}/coherence_results_{SNR_dB}_{N_ele}.csv")
-                coherence_csv = pd.concat([coherence_csv, coherence_df], axis=1)
-                coherence_csv.to_csv(f"{path}/coherence_results_{SNR_dB}_{N_ele}.csv", index=False)
+            coherence_csv = pd.read_csv(f"{path}/coherence_results_{SNR_dB}_{N_ele}.csv")
+            coherence_csv = pd.concat([coherence_csv, coherence_df], axis=1)
+            coherence_csv.to_csv(f"{path}/coherence_results_{SNR_dB}_{N_ele}.csv", index=False)
 
 
 

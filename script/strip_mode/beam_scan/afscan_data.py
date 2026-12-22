@@ -463,7 +463,9 @@ def process(prefix, example_tag, start):
         afoucs = AutoFocus(afscan.Fr, afscan.Tr, afscan.f0, afscan.PRF, afscan.Vr, afscan.Br, afscan.feta_c, afscan.R0, afscan.theta_width)
 
 
-        prf_down = (afscan.Ka*afscan.Ta).get() 
+        # prf_down = (afscan.Ka*afscan.Ta).get() 
+        # print("downsample to {}Hz".format(prf_down))
+        prf_down = 1500
 
         
         print("start motion compensation...")
@@ -546,7 +548,7 @@ def process(prefix, example_tag, start):
 if __name__ == "__main__":
     cp.cuda.Device(0).use()
     prefix = "F:/sar/data/2024_4_fs_data/"
-    for i in range(3,5):
+    for i in range(3,7):
         example_tag = f'example_10_part{i}'
         for start in [7000, 10000, 13000]:
             p = Process(target=process, args=(prefix, example_tag, start))

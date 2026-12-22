@@ -21,14 +21,13 @@ plt.rcParams['axes.labelsize'] = 14
 
 method = "proposed"
 
-ERROR_LAMBDA = True
 
 
 Fs = 2.5e9
 
 B = 2e9
 
-data_csv = "F:/sar/doc/Manuscript/signal on fsar/measured/measure_compare/image_relative.csv"
+data_csv = "F:/sar/doc/Manuscript/signal on fsar/measured/measure_compare/image_relative1.csv"
 data_csv = pd.read_csv(data_csv, header=0)
 if method != "single":
     tag_list = data_csv["fscan_tag"].values
@@ -86,17 +85,22 @@ for tag, part, x_pos, y_pos in zip(tag_list, part_list, x_pos_list, y_pos_list):
     P2 = P2 / cp.max(cp.abs(P2))                            # normalise to unit energy
 
     window_all = cp.zeros((array_len), dtype=complex)
-    # if part == 70:
-    #     max_pos = (8213,1502)
-    # else:
-    window_num = 10
-    for i in range(window_num):
-        max_pos = np.unravel_index(np.argmax(np.abs(data)), data.shape)
+
+    if part == 68:
+        max_pos = (8214,1705)
+        window_num = 1
         window = cp.squeeze(data[max_pos[0],  max_pos[1]-focus.shape[1]//(blk_num*2):max_pos[1]+focus.shape[1]//((blk_num*2))])
-        # window = cp.squeeze(data[max_pos[0], :])
         window = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(window)))
         # window = cp.convolve(window, cp.hanning(10), mode='same')
         window_all += cp.abs(window)/cp.max(cp.abs(window))
+    else:
+        window_num = 10
+        for i in range(window_num):
+            max_pos = np.unravel_index(np.argmax(np.abs(data)), data.shape)
+            window = cp.squeeze(data[max_pos[0],  max_pos[1]-focus.shape[1]//(blk_num*2):max_pos[1]+focus.shape[1]//((blk_num*2))])
+            window = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(window)))
+            # window = cp.convolve(window, cp.hanning(10), mode='same')
+            window_all += cp.abs(window)/cp.max(cp.abs(window))
 
     window_all = cp.abs(window_all)/window_num
     window_all = cp.abs(window_all)/cp.max(cp.abs(window_all))
@@ -141,14 +145,15 @@ for tag, part, x_pos, y_pos in zip(tag_list, part_list, x_pos_list, y_pos_list):
                 batch = cp.array(focus[start:end, inter*blk-pad_width:inter*(blk+1)+pad_width])
 
             batch_fft = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(batch, axes=1), axis=1), axes=1)
-
-            lam1 = cp.arange(0, M+1)
+            lam1 = cp.arange(0, M+1) ** (-0.5)
+            lam1[0] = 0
+            lam1 = cp.cumsum(lam1)
             lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
             lam_all = 1e1
             if method == "proposed":
                 batch_temp = batch_fft.copy()
-                for i in (range(3)):
-                    hy = build_annihilating_filter_batch(batch_temp, M)
+                for i in (range(10)):
+                    hy = build_annihilating_filter_batch(batch_temp, M, lam1)
                     hy = cp.fft.ifft(hy, axis = 2)
                     batch_temp = solve_c_based_cg_batch(batch_fft, window, hy, lam=cp.array([lam_all]), eps=0, tol=1e-8) 
                 batch_fft = batch_temp

@@ -11,7 +11,7 @@ import scipy.io as sio
 from image_entropy import compute_psnr, ssim_1d
 from  dot_estimate import DotEstimator
 import tqdm
-from spectrum_recovery import solve_c_based_cg, build_annihilating_filter, antenna_pattern_pr, build_annihilating_filter_batch, solve_c_based_cg_batch
+from spectrum_recovery import solve_c_based_cg_approximate, build_annihilating_filter, antenna_pattern_pr, build_annihilating_filter_batch, solve_c_based_cg_batch
 
 # --- Waveform (from fscan.py) ---
 B        = 2e9                    # bandwidth [Hz]
@@ -78,7 +78,7 @@ max_pos = np.unravel_index(np.argmax(np.abs(data)), data.shape)
 window = cp.squeeze(data[max_pos[0],  max_pos[1]-area[1]:max_pos[1]+area[1]])
 # window = cp.squeeze(data[max_pos[0], :])
 window = cp.fft.fftshift(cp.fft.fft(cp.fft.fftshift(window)))
-window = P2
+# window = P2
 window = cp.abs(window)
 window = window/cp.sqrt(cp.sum(window**2))
 
@@ -100,16 +100,27 @@ plt.savefig("../fig/spectrum_recovery/2d_window")
 # batch_temp = solve_c_based_cg_batch(batch_fft, window, hy0, 0, eps=1e-6)
 
 batch_temp = batch_fft
-lam1 = cp.arange(0, M+1)
-
+lam1 = cp.arange(0, M+1)**(-0.5)
+lam1[0] = 0
+lam1 = cp.cumsum(lam1)
 
 lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
-lam_all = 1e1
+lam_all = 1e-1
 batch_temp = batch_fft.copy()
-for i in tqdm.tqdm(range(5)):
-    hy = build_annihilating_filter_batch(batch_temp, M)
+
+fig = plt.figure()
+ax = fig.gca()
+for i in tqdm.tqdm(range(40)):
+    if i % 5 == 0:
+        ax.plot(20*cp.log10(cp.abs(batch_temp[batch_temp.shape[0]//2, :])).get(), label="iter {}".format(i))
+    hy = build_annihilating_filter_batch(batch_temp, M, lam1)
     hy = cp.fft.ifft(hy, axis = 2)
-    batch_temp = solve_c_based_cg_batch(batch_fft, window, hy, lam=cp.array([lam_all]), eps=0, tol=1e-8) 
+    batch_temp = solve_c_based_cg_batch(batch_fft, window, hy, lam=cp.array([lam_all]), eps=0, tol=1e-8)
+ax.legend()
+ax.grid(True, which='major', color='0.75', ls=':', lw=0.6, alpha=0.8)
+ax.minorticks_on()
+ax.set_ylabel("Magnitude (dB)")
+plt.savefig("../fig/spectrum_recovery/2d_iterative.png") 
 batch_fft = batch_temp
 # for j in tqdm.tqdm(range(batch_size)):
 #     x_pre = None
@@ -117,34 +128,34 @@ batch_fft = batch_temp
 #     xt = y
 #     while x_pre is None or cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)) > 1e-1:
 #         x_pre = xt
+#         start = time.time()
 #         hy, _ = build_annihilating_filter(xt, M, 0, filter_cnt=M+1)
-#         h_pad = cp.zeros((hy.shape[0], Nr), dtype=hy.dtype)
+#         end = time.time()
+#         # print("diff time:", end-start)
+#         h_pad = cp.zeros((hy.shape[0], Nr), dtype=cp.complex128)
 #         h_len = min(hy.shape[1], Nr)
-#         if h_len % 2 == 0:
-#             h_pad[:, Nr//2 - h_len//2:Nr//2 + h_len//2] = cp.asarray(hy[:, :h_len]) 
-#         else:
-#             h_pad[:, Nr//2 - h_len//2:Nr//2 + h_len//2 + 1] = cp.asarray(hy[:, :h_len])  
-#         hy = h_pad
-#         hy_fft = cp.fft.fft(hy, axis=1)
+#         h_pad[:, :h_len] = cp.asarray(hy[:, :h_len])
+#         hy_fft = cp.fft.fft(h_pad, axis=1)
 #         hy_fft = (cp.sum((cp.abs(hy_fft)**2*lam1[:, None]), axis=0))
+
 #         hy_fft = cp.sqrt(hy_fft)
 #         hy_fft = hy_fft/cp.sqrt(cp.sum(hy_fft**2))
-#         hy = cp.fft.ifft(hy_fft)
-#         x_af = solve_c_based_cg(y, window, hy[None,:], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
+#         hy_relax = cp.fft.ifft(hy_fft)
+
+#         x_af = solve_c_based_cg_approximate(y, window, hy_relax[None, :], lam=cp.array([lam_all]), eps=0, tol=1e-8, warm_start=xt)
 #         xt = x_af
-#         # print("residual:", cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)))
 #     batch_fft[j, :] = xt
 
 
 
 
 # for i in tqdm.tqdm(range(batch_size)):
-#     y = batch_fft[i, :]
-#     lam = 1
-#     y_ifft = cp.fft.ifft(y)
+#     y = cp.squeeze(batch_fft[i, :])
+#     lam = 1e1
+#     y_ifft = (cp.fft.ifft((y)))
 #     p = cp.fft.ifft(window)
-#     x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-3, verbose=False)
-#     x = cp.fft.fft(x)
+#     x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-2, verbose=False)
+#     x = (cp.fft.fft((x)))
 #     batch_fft[i, :] = x
 
 # for i in tqdm.tqdm(range(batch_size)):

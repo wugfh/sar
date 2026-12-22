@@ -266,7 +266,7 @@ if __name__ == "__main__":
     order = Nr//2-1
     filter_order = order
 
-    shrink_num = 6
+    shrink_num = 3
 
     x_shrink = cp.zeros((shrink_num, Nr), dtype=complex)
 
@@ -280,7 +280,7 @@ if __name__ == "__main__":
         x_shrink[i, :] = shrink(x_shrink[i, :], filter_order, right, filter_order+1)
         print("max:{}, left: {}, right: {}".format(cp.max(cp.abs(x_shrink[i, :])), left, right))
 
-    x_af = shrink(y, filter_order, n_pts, 2*n_pts)
+    x_af = shrink(y, filter_order, 2*n_pts, filter_order+1)
 
     _, Sy = build_annihilating_filter(y, order, 0)
 
@@ -301,22 +301,21 @@ if __name__ == "__main__":
 
     f_GHz = (freq/1e9)
 
-    Pshow = antenna_pattern_pr(freq, phi-beta, 0.004871409163516, d, 24)**2
+    Pshow = cp.abs(antenna_pattern_pr(freq, phi-beta, 0.004871409163516, d, 13))
     # Pshow = Pshow ** 2
     Pshow = Pshow/cp.max(cp.abs(Pshow))
 
     P2 = P2/cp.max(cp.abs(P2))
     fig = plt.figure(figsize=(10, 3))
     ax = fig.gca()
-    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(y)/cp.max(cp.abs(y))+1e-30).get(), label='Y')
-    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(P2)+1e-30).get(), label=f'$N = 24$')
-    # plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(x_af)/cp.max(cp.abs(x_af))+1e-30).get(), label='Shrinked Y')
-    # plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(Pshow)+1e-30).get(), label=f'$N = 24$')
+    # plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(y)/cp.max(cp.abs(y))+1e-30).get(), label='Y')
+    # plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(P2)+1e-30).get(), label=f'$N = 24$')
+    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(x_af)/cp.max(cp.abs(x_af))+1e-30).get(), label='Truncated  Y')
+    plt.plot(f_GHz.get(), 20*cp.log10(cp.abs(Pshow)+1e-30).get(), label=f'$N = 13$')
     ax.minorticks_on()
     ax.tick_params(which='major', direction='in')
     ax.tick_params(which='minor', direction='in')
-    # plt.legend(loc = "upper right")
-    ax.set_axis_off()
+    plt.legend(loc = "upper right")
     plt.xlabel('Frequency / GHz', fontsize=18); plt.ylabel('Magnitude (dB)', fontsize=18)
     plt.ylim([-60, 0])
     plt.grid(alpha=0.3)
@@ -338,7 +337,7 @@ if __name__ == "__main__":
     # plt.ylim([-60, 0])
     # plt.grid(alpha=0.3)
     # plt.tight_layout()
-    plt.savefig("../fig/spectrum_recovery/spectrum_recovery_freq.svg", dpi=300)
+    plt.savefig("../fig/spectrum_recovery/spectrum_recovery_freq.pdf", dpi=300)
 
 
 
@@ -420,7 +419,7 @@ if __name__ == "__main__":
     if real_data == False:
        
         # max_pos = 25000
-        obsersed_len = 700
+        obsersed_len = 300
         max_pos = cp.argmax(cp.abs(x_true_ifft[obsersed_len:-obsersed_len]))
         x_shrink_ifft_point = cp.zeros((shrink_num, obsersed_len), dtype=complex)
         max_pos = max_pos + obsersed_len 
@@ -449,15 +448,17 @@ if __name__ == "__main__":
         if method == "l2":
             method_label = r"$\ell_2$-norm"
         plt.figure(figsize=(10, 3))
-        plt.plot((cp.abs(y_ifft)+1e-30).get(), label='Y', linewidth=1)
-        plt.plot((cp.abs(x_true_ifft)+1e-30).get(), label='X', linestyle='dashed', linewidth=1)
+        plt.plot((cp.abs(y_ifft)+1e-30).get(), label='All groups combined', linewidth=1.5, linestyle='dashed', color = "orange", alpha = 0.5)
+        plt.plot((cp.abs(x_true_ifft)+1e-30).get(), label='Full bandwidth', linestyle='dashed', linewidth=1.5, color = "green", alpha = 0.5)
         if x_ifft.ndim == 1:
             plt.plot((cp.abs(x_ifft)+1e-30).get(), label=method_label, linewidth=1)
         else:
-            color_list = plt.cm.viridis(np.linspace(0, 1, x_ifft.shape[0]))
+            labels = ["Group 3", "Groups 2 & 4", "Groups 1 & 5"] 
+            # color_list = plt.cm.jet(np.linspace(0, 1, x_ifft.shape[0]))
+            color_list = ["#B85450", "#6C8EBF", "#9673A6"]
             for i in range(x_ifft.shape[0]):
-                plt.plot((cp.abs(x_ifft[i])+1e-30).get(), linewidth=1, color = color_list[i], alpha = 0.5)
-        # plt.legend(loc = "lower right")
+                plt.plot((cp.abs(x_ifft[i])+1e-30).get(), linewidth=2, color = color_list[i], label=labels[i])
+        plt.legend(loc = "upper right")
         plt.xlabel('Sample index'); plt.ylabel('Magnitude')
         # plt.ylim([-60, 0])
         plt.grid(alpha=0.3)

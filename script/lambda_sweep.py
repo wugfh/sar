@@ -43,6 +43,8 @@ plt.rcParams['font.weight'] = 'bold'
 plt.rcParams['axes.labelsize'] = 18
 warnings.filterwarnings('ignore')
 
+cp.cuda.Device(0).use()
+
 # =============================================================================
 # 0. grids and system parameters
 # =============================================================================
@@ -65,10 +67,9 @@ DATA_PATH = "../fig/afscan/focus_all_100_single.mat"
 OUT_DIR   = "../doc/lambda_star_map"
 
 # ---------------------------- grids -----------------------------------------
-SNR_LIST    = np.arange(0.0, 30.5, 2.0)          # 0,2,...,30 dB  (16 points)
-N_ELE_LIST  = np.arange(12, 49, 4)               # 12,16,...,48   (10 points)
-LAMBDA_LIST = [1e-4, 3e-4, 1e-3, 3e-3, 1e-2,
-               3e-2, 1e-1, 3e-1, 1e0, 3e0, 1e1]  # 11 points
+SNR_LIST    = np.arange(5, 30.5, 5)          # 0,2,...,30 dB  (16 points)
+N_ELE_LIST  = np.arange(24, 25, 2)               # 12,16,...,48   (10 points)
+LAMBDA_LIST = [1e-4, 1e-3, 1e-2, 1e-1, 1e0, 1e1]  # 11 points
 
 # ---------------------------- solver ----------------------------------------
 MM_TOL      = 1e-1
@@ -178,13 +179,20 @@ def sweep_n_ele(n_ele, t_start, n_done):
 
     Puse, W = build_window(n_ele)
     bw      = effective_bandwidth(Puse)
-
+    WEIGHT = "equal"
 
     x_true  = get_frame() * W
 
     order, filter_cnt = Nr // 2 - 1, Nr // 2
-    lam1 = cp.arange(0, filter_cnt)
-    lam1 = lam1 / cp.sqrt(cp.sum(lam1 ** 2))         # weights (k-1)
+    if WEIGHT == "linear":
+        lam1 = cp.arange(0, filter_cnt)
+    elif WEIGHT == "sqrt":
+        lam1 = cp.sqrt(cp.arange(0, filter_cnt))
+    elif WEIGHT == "equal":
+        lam1 = cp.ones(filter_cnt)
+    lam1[0] = 0
+    lam1 = cp.cumsum(lam1)
+    lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
 
     print(f"\n---- N_ele = {n_ele:3d}   Bt/Bw = {B / bw:5.2f} ----")
     rows = []

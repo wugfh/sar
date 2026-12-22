@@ -210,7 +210,7 @@ def solve_c_based_cg_batch(Y, P, h, lam, eps=1e-8,
         rz_old = rz_new
     return X
 
-def build_annihilating_filter_batch(signals, M):
+def build_annihilating_filter_batch(signals, M, lam):
 
     B, N = signals.shape
     H_rows = N - M + 1
@@ -219,12 +219,8 @@ def build_annihilating_filter_batch(signals, M):
     H_mat = signals[:, idx]
 
     _, S, Vh = cp.linalg.svd(H_mat, full_matrices=False)
-    # S[:, S.shape[1]//5*4:] = S[:, S.shape[1]//5*4][:, None]
-    # S = S/S.max(axis=1, keepdims=True)
-    # lam = 1/S**2
-    lam = cp.arange(0, S.shape[1])[None, :]
+    # lam = 1/(S+1e-30)
     lam = cp.tile(lam, (B, 1))
-    # lam = cp.cumsum((S**2), axis=1)
     lam = lam/cp.sqrt(cp.sum(lam**2, axis=1, keepdims=True))
     hp = cp.zeros((Vh.shape[0], Vh.shape[1], N), dtype=cp.complex128)
     h_len = min(Vh.shape[1], N)
@@ -382,26 +378,26 @@ if __name__ == "__main__":
     rng = cp.random.default_rng(42)
 
     # 4.2  Point targets  (sinusoids in frequency domain)
-    n_pts =  3000
-    # tau_pts = cp.linspace(-Nr/Fs/3, Nr/Fs/3, n_pts)  
-    # tau_pts = cp.array([-6/B, 0, 8/B])
+    n_pts =  3
+    # tau_pts = cp.linspace(-Nr/Fs/4, Nr/Fs/4, n_pts)  
+    tau_pts = cp.array([-6/B, 0, 8/B])
     tau = cp.arange(-Nr/2, Nr/2)*1/Fs  # time axis [s]
     Kr = B / Tp
-    tau_pts = cp.random.uniform(-Nr/Fs/4, Nr/Fs/4, n_pts)
+    # tau_pts = cp.random.uniform(-Nr/Fs/4, Nr/Fs/4, n_pts)
     tau_pts = cp.sort(tau_pts)
-    amp_pts = cp.zeros(n_pts)
-    amp_pts[0:n_pts//3] = cp.random.normal(10, 15, n_pts//3)
-    amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
-    amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
-    amp_pts = 10**(amp_pts/20)
-    # amp_pts = 100*cp.array([0.5, 1, 0.5])
+    # amp_pts = cp.zeros(n_pts)
+    # amp_pts[0:n_pts//3] = cp.random.normal(10, 15, n_pts//3)
+    # amp_pts[n_pts//3:n_pts//3*2] = cp.random.normal(10, 15, n_pts//3)
+    # amp_pts[n_pts//3*2:] = cp.random.normal(10, 15, n_pts//3)
+    # amp_pts = 10**(amp_pts/20)
+    amp_pts = 100*cp.array([0.5, 1, 0.5])
     # amp_pts = cp.ones(n_pts)
     # amp_pts[cp.abs(tau_pts) < Tp/2] = 0
     x_sparse = cp.zeros(Nr, dtype=complex)
     W = cp.abs(freq - f0) < B/2
 
-    match_chirp = True
-    real_data = False
+    match_chirp = False
+    real_data = True
     approximate = True
 
     for k in range(n_pts):
@@ -426,7 +422,7 @@ if __name__ == "__main__":
     x_true = x_true * W
     x_clean = x_true
 
-    SNR_dB = 40 if real_data else 40
+    SNR_dB = 40 if real_data else 30
 
     y_clean_f = P2 * x_true
     x_clean_f = x_clean.copy()
@@ -527,14 +523,15 @@ if __name__ == "__main__":
     _, Sy = build_annihilating_filter(y, order, 0, filter_cnt=filter_cnt, return_raw=True)
 
 
-
-    lam1 = cp.arange(0, filter_cnt)
+    lam1 = cp.arange(0, filter_cnt)**(-0.5)
+    lam1[0] = 0
+    lam1 = cp.cumsum(lam1)
 
     lam1 = lam1/cp.sqrt(cp.sum(lam1**2))
 
     if approximate:
         # lam_all = 5e-3*10**(Sy[0]/10)
-        lam_all = 5e-2
+        lam_all = 1e-2
     else:
         lam_all = 1e-7
     F_now = None
@@ -543,8 +540,6 @@ if __name__ == "__main__":
     psnr_list = []
     F = []
     psnr_list.append(compute_psnr(y, x_true).get())
-    # F.append(direct_object(y, y, Puse, lam_all, order, sigma1).get())
-    # F.append(F_pre.get())
     time_list_svd = []
     time_list_pcg = []
     time_list_fastpcg = []
@@ -555,7 +550,6 @@ if __name__ == "__main__":
         x_pre = xt
         xt = xt/cp.sqrt(cp.sum(cp.abs(xt)**2))*cp.sqrt(cp.sum(cp.abs(y)**2))
         hy, S = build_annihilating_filter(xt, order, 0, filter_cnt=filter_cnt, return_raw=True)
-        print("y:{}, x:{}".format(Sy[0], S[0]))
         lam_use = lam_all
 
         end = time.time()
@@ -588,10 +582,7 @@ if __name__ == "__main__":
         time_list_pcg.append(end - start)
         psnr = compute_psnr(x_af*W, x_true)
         psnr_list.append(psnr.get())
-        # F_now = direct_object(y, x_af, Puse, lam_all, order, sigma1)
-        # F.append(F_now.get())
         print("PSNR of x_af: {:.2f} dB".format(psnr))
-        # print("F_pre: {:.6e}, F_now: {:.6e}, relative change: {:.6e}".format(F_pre, F_now, (F_now - F_pre)/F_pre))
         xt = x_af
         print("residual:", cp.sqrt(cp.sum(cp.abs(xt - x_pre)**2))/cp.sqrt(cp.sum(cp.abs(x_pre)**2)))
 
@@ -637,28 +628,28 @@ if __name__ == "__main__":
     if real_data:
         lam = 1
     else:
-        lam = 1e2
+        lam = 1e4
     y_ifft = cp.fft.ifft(y)
     p = cp.fft.ifft(Puse)
-    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-3, verbose=False)
+    x, info= tv.solve_lasso_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-6, verbose=False)
     x = cp.fft.fft(x)
     x_lasso = x
     end_lasso = time.time()
     print("Time taken for LASSO recovery: {:.2f} seconds".format(end_lasso - start_lasso))
 
 
-    start_lasso = time.time()
+    start_tv = time.time()
     if real_data:
         lam = 1
     else:
-        lam = 1e2
+        lam = 1e4
     y_ifft = cp.fft.ifft(y)
     p = cp.fft.ifft(Puse)
-    x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-3, verbose=False)
+    x, info= tv.solve_tv_regularized(p, y_ifft, lam=lam, tol=1e-6, rho = 1e-6, verbose=False)
     x = cp.fft.fft(x)
     x_tv = x
-    end_lasso = time.time()
-    print("Time taken for TV recovery: {:.2f} seconds".format(end_lasso - start_lasso))
+    end_tv = time.time()
+    print("Time taken for TV recovery: {:.2f} seconds".format(end_tv - start_tv))
 
     x_af = x_af*W
     x_lasso = x_lasso*W
@@ -889,8 +880,7 @@ if __name__ == "__main__":
     def plot_results(y_ifft, x_true_ifft, x_ifft, method):
         method_label = method
         if method == "l1":
-            # method_label = r"$\ell_1$-norm"
-            method_label = r"Fixed rank shrinkage"
+            method_label = r"$\ell_1$-norm"
         if method == "l2":
             method_label = r"$\ell_2$-norm"
         plt.figure()

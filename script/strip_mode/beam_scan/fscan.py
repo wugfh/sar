@@ -69,7 +69,7 @@ class Fscan(BeamScan):
         print("compress gain:{}".format(20*cp.log10(compress_gain)))
 
         self.points_n = 3
-        self.points_r = self.R0+np.array([-6*self.c/self.B/2, 0, 8*self.c/self.B/2])
+        self.points_r = self.R0+np.array([-3*self.c/self.B/2, 0, 4*self.c/self.B/2])
         # self.points_r = self.R0+np.array([-0.2,0,0.2])
         # self.points_r = self.R0 + np.linspace(-50, 35, self.points_n)
         self.points_y = np.sqrt(self.points_r**2-self.H**2)

@@ -1,11 +1,4 @@
-# -*- coding: utf-8 -*-
-"""
-singular_sim.py —— 全样本统计版
-  1) 读入 focus_all 的所有行，每行作为一次独立实现
-  2) 对每个实现计算 sv_tail(x_true * win) / sv_tail(x_true)
-  3) 对全部实现求均值 + 误差棒（mean ± SEM，画成阴影带）
-  4) 只画天线方向图窗 |P|^2（rect / gauss / kaiser 不再出图）
-"""
+
 import numpy as np
 import cupy as cp
 import scipy.io as sio
@@ -13,6 +6,7 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 from spectrum_recovery import build_annihilating_filter, antenna_pattern_pr
 import tqdm
+import pandas as pd
 
 c0 = 3e8
 
@@ -49,8 +43,22 @@ DO_CHECK_PRINT = True          # 是否打印 r_ant / 窗参数 / 校验
 # ==============================================================
 # 1. 数据：一次读入全部样本
 # ==============================================================
-data_path = r"F:\sar\fig\afscan\focus_all_100_single.mat"
-raw = cp.array(sio.loadmat(data_path)["focus_all"])        # (N_real, N_cols)
+
+data_csv = "F:/sar/doc/Manuscript/signal on fsar/measured/measure_compare/image_relative.csv"
+data_csv = pd.read_csv(data_csv, header=0)
+
+tag_list = data_csv["single_tag"].values
+part_list = data_csv["single_part"].values
+x_pos_list = data_csv["single_x"].values
+y_pos_list = data_csv["single_y"].values
+
+raw = []
+for tag, part, x_pos, y_pos in zip(tag_list, part_list, x_pos_list, y_pos_list):
+    path = f"F:/sar/fig/single_focus/example_19_part{tag}_focus_all_{part}.mat"
+    data = sio.loadmat(path)['focus_all']
+    raw.append(data)
+
+raw = np.concatenate(raw, axis=0)
 print("focus_all shape =", raw.shape)
 
 n_real = raw.shape[0] if N_REAL_MAX is None else int(min(N_REAL_MAX, raw.shape[0]))
@@ -65,8 +73,8 @@ if BW_UNIT is None:
 # 每一行做一次快时间 FFT（与原来的 fftshift(fft(fftshift(data))) 完全等价），
 # 然后取前 Nr 个频点
 
-y_pos = cp.random.uniform(0, raw.shape[0], size=n_real).astype(cp.int32)
-x_start = cp.random.uniform(0, raw.shape[1]-Nr, size=n_real).astype(cp.int32)
+y_pos = np.random.uniform(0, raw.shape[0], size=n_real).astype(np.int32)
+x_start = np.random.uniform(0, raw.shape[1]-Nr, size=n_real).astype(np.int32)
 raw = cp.array([raw[y, x:x+Nr] for y, x in zip(y_pos, x_start)])  #
 X_all = cp.fft.fftshift(
             cp.fft.fft(cp.fft.fftshift(raw, axes=1), axis=1),
@@ -286,7 +294,7 @@ handles.append(Line2D([], [], color='0.6', lw=6, alpha=ERR_ALPHA,
                             + f"  ({n_real} realisations)"))
 
 ax.set_xlabel('Singular value index')
-ax.set_ylabel(r'$S^{\mathrm{tail}}(x\cdot w)\,/\,S^{\mathrm{tail}}(x)$')
+ax.set_ylabel(r'Ratio magnitude ')
 ax.grid(alpha=0.3)
 # ax.set_ylim(bottom=0.0)          # 需要固定纵轴范围时打开
 ax.legend(handles=handles, loc="best", fontsize=10)
